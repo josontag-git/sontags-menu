@@ -1,6 +1,6 @@
 # We're Hungry!
 
-Progressive Web App zur gemeinsamen Essensplanung für die Familie. Rezepte-Pool anlegen, per Drag & Drop auf die Wochentage verteilen, Wochenplan speichern – synchronisiert über ein gemeinsames Google Sheet.
+Progressive Web App zur gemeinsamen Essensplanung für die Familie. Rezepte-Pool anlegen, per Drag & Drop auf die Wochentage verteilen, Wochenplan speichern – synchronisiert live über Firebase (Cloud Firestore).
 
 > Arbeitest du (Mensch oder KI-Assistent) neu an diesem Projekt? [CONTEXT.md](CONTEXT.md) fasst Architektur-Entscheidungen und wichtige Gotchas aus der bisherigen Entwicklung zusammen.
 
@@ -17,34 +17,29 @@ Progressive Web App zur gemeinsamen Essensplanung für die Familie. Rezepte-Pool
 - **Bildvorschläge**: "Automatisch versuchen" sucht (wenn in den Einstellungen eine Google-Bildersuche hinterlegt ist) passende Bilder über die Google Custom Search API und zeigt mehrere Vorschläge zur Auswahl an. Ohne eingerichtete Bildersuche wird ersatzweise versucht, das Vorschaubild (`og:image`) der Quell-Website zu holen (über einen öffentlichen CORS-Proxy, nur bei Rezepten mit Quelle-URL). In beiden Fällen lässt sich die Bild-URL zusätzlich jederzeit manuell eintragen – z. B. per Rechtsklick auf ein Bild → "Bildadresse kopieren".
 - **Labels & Filter**: Im Rezeptformular lassen sich beliebige, mit Komma getrennte Labels eintragen (z. B. "vegetarisch, schnell, kinderfreundlich"). Sie erscheinen als Filter-Chips über dem Rezepte-Pool und im Wochenplan – ein Klick blendet alle Rezepte ohne dieses Label aus.
 - **Wochenplan**: Rezepte aus dem Pool per Drag & Drop am Griff-Symbol (⠿, Maus oder Touch) auf einen Wochentag ziehen, zwischen Tagen verschieben oder per ✕ wieder entfernen. Über die Pfeile lässt sich zwischen den Kalenderwochen navigieren.
-- **Speichern**: Änderungen werden laufend automatisch synchronisiert; "Woche speichern" stößt zusätzlich eine sofortige Synchronisierung aller noch offenen Änderungen an.
-- **Update-Button ⟳**: Lädt nicht nur die Rezept-/Wochenplandaten aus dem Sheet neu, sondern stößt auch einen Update-Check des Service Workers an und lädt die Seite danach neu – damit ist sichergestellt, dass immer die zuletzt veröffentlichte Version der App läuft, auch wenn vorher eine ältere Version im Cache lag. Die App-Shell (HTML/CSS/JS) wird generell per "Network-first" geladen, ein normales Neuladen der Seite reicht bei bestehender Internetverbindung also bereits aus, um aktuell zu bleiben.
+- **Speichern**: Änderungen werden laufend automatisch synchronisiert und erscheinen sofort auf den Geräten der anderen Familienmitglieder. Ohne Internet merkt sich die App die Änderungen und lädt sie später hoch; "Woche speichern" stößt zusätzlich eine sofortige Synchronisierung aller noch offenen Änderungen an.
+- **Update-Button ⟳**: Stößt einen Update-Check des Service Workers an und lädt die Seite danach neu – damit ist sichergestellt, dass immer die zuletzt veröffentlichte Version der App läuft, auch wenn vorher eine ältere Version im Cache lag. Die App-Shell (HTML/CSS/JS) wird generell per "Network-first" geladen, ein normales Neuladen der Seite reicht bei bestehender Internetverbindung also bereits aus, um aktuell zu bleiben.
 - **Vorschläge**: Der Reiter "Vorschläge" holt per Google Gemini neue Rezeptideen von Cookidoo und anderen Rezeptseiten, passend zu den Rezepten, die schon im Pool sind. Optional lässt sich ein Wunsch angeben (z. B. "etwas mit Kürbis"). Jeder Vorschlag lässt sich ansehen oder mit einem Tipp in den Rezepte-Pool übernehmen. Einrichtung siehe unten.
 - **Versionsanzeige**: Im Footer steht die aktuelle Release-Version sowie Datum/Uhrzeit der Veröffentlichung.
 
-## Google Sheet einrichten (einmalig)
+## Firebase einrichten (einmalig)
 
-1. Neues Google Sheet anlegen.
-2. Menü **Erweiterungen → Apps Script** öffnen.
-3. Inhalt aus [`apps-script/Code.gs`](apps-script/Code.gs) in den Editor einfügen (bestehenden Beispielcode ersetzen).
-4. Speichern, dann **Bereitstellen → Neue Bereitstellung**.
-5. Typ: **Web App**.
-   - "Ausführen als": **Ich (dein Google-Konto)**
-   - "Wer hat Zugriff": **Jeder** (nötig, damit die App ohne Google-Login lesen/schreiben kann)
-6. Bereitstellen, Berechtigungen bestätigen.
-7. Die angezeigte **Web-App-URL** (endet auf `/exec`) kopieren.
+Rezepte und Wochenplan liegen in **Cloud Firestore**, die Vorschläge laufen über **Firebase AI Logic** (Gemini). Alles passt in den kostenlosen Spark-Tarif – es wird keine Kreditkarte benötigt.
 
-Die Tabellenblätter "Rezepte" und "Wochenplan" werden beim ersten Speichern automatisch angelegt.
+1. **Projekt anlegen:** [console.firebase.google.com](https://console.firebase.google.com) öffnen, mit dem Google-Konto anmelden → **Projekt erstellen** (bzw. „Neues Firebase-Projekt erstellen“) → Name z. B. `we-re-hungry` → Google Analytics **deaktivieren** (wird nicht gebraucht) → **Projekt erstellen**.
+2. **Web-App registrieren:** In der Projektübersicht auf das Web-Symbol **`</>`** klicken → App-Spitzname `We're Hungry` → „Firebase Hosting einrichten“ **nicht** anhaken → **App registrieren**. Es erscheint ein Codeblock mit `const firebaseConfig = { apiKey: …, authDomain: …, projectId: …, … }`. Diesen Block kopieren – er kommt in [`firebase-config.js`](firebase-config.js) als `window.FIREBASE_CONFIG = { … };`. (Später wiederzufinden unter Zahnrad → **Projekteinstellungen** → „Meine Apps“.) Diese Werte sind kein Geheimnis.
+3. **Anonyme Anmeldung einschalten:** Links im Menü **Build → Authentication** → **Jetzt starten** → Reiter **Anmeldemethode** → **Anonym** → Schalter **Aktivieren** → **Speichern**. Damit meldet sich jedes Gerät automatisch an, ohne dass jemand ein Passwort braucht.
+4. **Datenbank anlegen:** **Build → Firestore Database** → **Datenbank erstellen** → Edition „Standard“ → Speicherort **`eur3 (europe-west)`** (oder `europe-west3 (Frankfurt)`) → **Im Produktionsmodus starten** → **Erstellen**. Danach oben den Reiter **Regeln** öffnen, den vorhandenen Text komplett durch den Inhalt von [`firestore.rules`](firestore.rules) ersetzen → **Veröffentlichen**.
+5. **Gemini freischalten:** Links im Menü **AI → AI Logic** (ggf. unter „Alle Produkte“) → **Jetzt starten** → **Gemini Developer API** auswählen (kostenlos, kein Tarifwechsel nötig) → **API aktivieren** → Weiter. Einen Schlüssel muss man nicht kopieren – Firebase verwaltet ihn selbst, er landet nie in der App oder im Repo.
+6. **Optional, empfohlen:** In der [Google Cloud Console → APIs & Dienste → Anmeldedaten](https://console.cloud.google.com/apis/credentials) (oben das Firebase-Projekt auswählen) den Schlüssel „Browser key (auto created by Firebase)“ öffnen → Anwendungseinschränkungen **Websites** → `https://josontag-git.github.io/*` hinzufügen → Speichern. Dann kann niemand außerhalb der App das kostenlose Gemini-Kontingent verbrauchen.
 
-**Wichtig bei Updates von `Code.gs`** (z. B. nach dem Hinzufügen der Labels-Spalte): Ein reines Speichern im Apps-Script-Editor reicht nicht – die bereits veröffentlichte Web-App-URL bleibt sonst auf dem alten Code-Stand eingefroren. Nach jeder Änderung an `Code.gs` im Editor zusätzlich **Bereitstellen → Bereitstellungen verwalten → Stift-Symbol → Version: Neue Version → Bereitstellen** ausführen (die URL bleibt dabei gleich).
+### Umzug aus dem alten Google Sheet
 
-## App mit dem Sheet verbinden
+Die Daten werden **automatisch** übernommen: Das erste Gerät, das die neue Version mit eingetragener Firebase-Konfiguration öffnet, liest einmalig alle Rezepte und Wochenpläne aus dem bisherigen Apps-Script (`LEGACY_SHEET_URL` in [`app.js`](app.js)) und schreibt sie nach Firestore. Ist das Sheet nicht erreichbar, wird stattdessen die lokale Kopie auf dem Gerät übernommen. Ein Marker-Dokument `meta/migration` verhindert, dass das ein zweites Mal passiert. Das Google Sheet und das Apps Script werden danach nicht mehr verwendet und können gelöscht werden, sobald in der Firebase-Konsole unter Firestore die Sammlung `recipes` gefüllt ist.
 
-Die Web-App-URL der Familie ist bereits fest in [`app.js`](app.js) als `DEFAULT_SCRIPT_URL` hinterlegt – neue Geräte müssen nichts einstellen, alle sehen automatisch denselben Rezepte-Pool und Wochenplan.
+### Zugriff und Sicherheit
 
-Soll stattdessen ein anderes/eigenes Sheet verwendet werden (z. B. zum Testen), lässt sich das über das Zahnrad-Symbol (⚙) → Apps-Script-URL überschreiben; die dort eingetragene URL hat Vorrang vor dem Standardwert.
-
-Da die URL öffentlich im Repo sichtbar ist (Zugriff über "Jeder" ist notwendig, damit die App ohne Google-Login lesen/schreiben kann), kennt theoretisch jeder mit Repo-Zugriff die URL und könnte Daten im Sheet ändern. Für ein privates Familien-Tool ist das ein bewusst in Kauf genommenes, geringes Risiko.
+Die Firebase-Konfiguration ist (wie früher die Apps-Script-URL) öffentlich im Repo sichtbar. Die Firestore-Regeln erlauben Lesen und Schreiben nur angemeldeten Geräten; da die Anmeldung anonym ist, könnte theoretisch jeder, der die App-Adresse kennt, Daten ändern. Für ein privates Familien-Tool ist das ein bewusst in Kauf genommenes, geringes Risiko. Bei Bedarf lässt sich später auf eine Google-Anmeldung mit fester E-Mail-Liste umstellen.
 
 ## Google-Bildersuche einrichten (optional, für Bildvorschläge)
 
@@ -57,23 +52,11 @@ Ohne diese Einrichtung funktioniert die App weiterhin – "Automatisch versuchen
 5. Die **Suchmaschinen-ID (cx)** aus den Suchmaschinen-Einstellungen kopieren.
 6. In der App unter ⚙ Einstellungen den API-Key und die cx-ID eintragen und speichern.
 
-Der kostenlose Kontingentrahmen liegt bei 100 Suchanfragen pro Tag – für eine Familie im normalen Gebrauch üblicherweise ausreichend. Genau wie die Apps-Script-URL landet auch dieser API-Key sichtbar im Browser-Speicher des jeweiligen Geräts (nicht im Repo-Code) – dank der Domain-Einschränkung in Schritt 3 ist er außerhalb der eigenen App aber nicht nutzbar.
+Der kostenlose Kontingentrahmen liegt bei 100 Suchanfragen pro Tag – für eine Familie im normalen Gebrauch üblicherweise ausreichend. Dieser API-Key landet sichtbar im Browser-Speicher des jeweiligen Geräts (nicht im Repo-Code) – dank der Domain-Einschränkung in Schritt 3 ist er außerhalb der eigenen App aber nicht nutzbar.
 
-## Vorschläge mit Gemini einrichten (einmalig)
+## Vorschläge mit Gemini
 
-Die Vorschläge laufen über das Apps Script – der Gemini-API-Schlüssel liegt nur dort und ist nie in der App oder im Repo sichtbar.
-
-1. Auf [Google AI Studio → API-Schlüssel](https://aistudio.google.com/apikey) mit dem Google-Konto anmelden und **API-Schlüssel erstellen** (kostenloses Kontingent reicht für eine Familie). Schlüssel kopieren.
-2. Im Google Sheet **Erweiterungen → Apps Script** öffnen.
-3. Links auf das **Zahnrad (Projekteinstellungen)** → ganz unten **Skripteigenschaften → Skripteigenschaft hinzufügen**:
-   - Eigenschaft: `GEMINI_API_KEY`
-   - Wert: der kopierte Schlüssel
-   - **Skripteigenschaften speichern**.
-4. Links zurück zum **Editor** (`<>`), den kompletten Inhalt von [`apps-script/Code.gs`](apps-script/Code.gs) einfügen (alten Code ersetzen) und speichern.
-5. Oben in der Funktionsauswahl **`testGemini`** wählen → **Ausführen**. Beim ersten Mal fragt Google nach einer neuen Berechtigung ("Verbindung zu einem externen Dienst herstellen") – erlauben. Im Ausführungsprotokoll erscheinen dann zwei Beispiel-Vorschläge.
-6. **Bereitstellen → Bereitstellungen verwalten → Stift → Version: Neue Version → Bereitstellen.** (Die URL bleibt gleich.)
-
-Standardmäßig wird `gemini-3.8-flash` mit Google-Suche verwendet (Fallback auf ältere Flash-Modelle). Über eine weitere Skripteigenschaft `GEMINI_MODEL` lässt sich ein anderes Modell festlegen. Links, die Gemini liefert, prüft das Script; existiert eine Seite nicht, wird stattdessen ein Such-Link (Cookidoo bzw. Google) angezeigt.
+Die Vorschläge nutzen Firebase AI Logic (Schritt 5 oben) mit Google-Suche. Standardmäßig wird `gemini-3.8-flash` verwendet (Fallback auf ältere Flash-Modelle); auf einem Gerät lässt sich ein anderes Modell per `localStorage.setItem("geminiModel", "…")` erzwingen. Vorschaubilder der vorgeschlagenen Rezepte werden im Hintergrund über den `og:image`-Fallback geholt. Findet Gemini keine exakte Rezept-URL, zeigt die App einen Such-Link (Cookidoo bzw. Google).
 
 ## Design
 
