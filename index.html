@@ -27,6 +27,7 @@
   <nav class="tabs" role="tablist">
     <button class="tab-btn" data-view="week" role="tab" aria-selected="false">Wochenplan</button>
     <button class="tab-btn active" data-view="pool" role="tab" aria-selected="true">Rezepte</button>
+    <button class="tab-btn" data-view="suggest" role="tab" aria-selected="false">Vorschläge</button>
   </nav>
   <div class="header-actions">
     <button id="refreshBtn" class="icon-btn" title="App &amp; Daten aktualisieren" aria-label="App und Daten aktualisieren">⟳</button>
@@ -66,6 +67,20 @@
     <div id="poolLabelFilter" class="label-filter"></div>
     <div id="poolList" class="recipe-pool"></div>
     <p id="poolEmptyHint" class="empty-hint hidden">Noch keine Rezepte im Pool. Lege dein erstes Rezept an!</p>
+  </section>
+
+  <!-- Vorschlaege-Ansicht (Gemini) -->
+  <section id="suggestView" class="view">
+    <p class="suggest-intro">Neue Ideen von Cookidoo und aus dem Internet – passend zu den Rezepten, die ihr schon habt.</p>
+    <form id="suggestForm" class="suggest-form">
+      <label>
+        Wunsch <span class="field-hint-inline">(optional)</span>
+        <input type="text" id="suggestWish" placeholder="z. B. etwas mit Kürbis, schnell, vegetarisch" />
+      </label>
+      <button type="submit" id="suggestBtn" class="btn primary">✨ Vorschläge holen</button>
+    </form>
+    <p id="suggestStatus" class="suggest-status"></p>
+    <div id="suggestList" class="suggest-list"></div>
   </section>
 </main>
 
