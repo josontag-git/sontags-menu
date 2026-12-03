@@ -11,3 +11,6 @@ window.FIREBASE_CONFIG = {
   messagingSenderId: "204549242155",
   appId: "1:204549242155:web:93b2b4e638fa4a14c9596e",
 };
+
+// reCAPTCHA-Enterprise-Websiteschluessel fuer Firebase App Check (oeffentlich, nur fuer josontag-git.github.io gueltig).
+window.FIREBASE_APPCHECK_SITE_KEY = "6Ld2jT4uAAAAADpdV0qFKtBSLwHLmgT5ttb10Qt5";

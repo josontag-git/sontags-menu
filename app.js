@@ -19,7 +19,7 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
 const APP_VERSION = "2.0.0";
-const APP_RELEASED_AT = "2026-12-03T22:00:00+01:00";
+const APP_RELEASED_AT = "2026-12-03T22:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -683,6 +683,18 @@ function startFirebase() {
         import(`${FIREBASE_SDK}/firebase-auth.js`),
       ]);
       const app = appMod.initializeApp(window.FIREBASE_CONFIG);
+      if (window.FIREBASE_APPCHECK_SITE_KEY && !window.FIREBASE_EMULATOR) {
+        // App Check (reCAPTCHA Enterprise) - Firebase AI Logic nimmt Gemini-Anfragen nur damit an.
+        try {
+          const acMod = await import(`${FIREBASE_SDK}/firebase-app-check.js`);
+          acMod.initializeAppCheck(app, {
+            provider: new acMod.ReCaptchaEnterpriseProvider(window.FIREBASE_APPCHECK_SITE_KEY),
+            isTokenAutoRefreshEnabled: true,
+          });
+        } catch (err) {
+          console.error("App Check konnte nicht gestartet werden", err);
+        }
+      }
       let db;
       try {
         // Offline-Cache im Browser: Aenderungen ohne Netz werden gemerkt und spaeter hochgeladen.
@@ -1657,6 +1669,9 @@ function geminiErrorText(err) {
   const msg = String((err && err.message) || err || "");
   if (/api[- ]?not[- ]?enabled|has not been used|SERVICE_DISABLED|firebasevertexai|AI Logic/i.test(msg)) {
     return "Gemini ist in Firebase noch nicht freigeschaltet (Firebase-Konsole → AI Logic → Jetzt starten, siehe README).";
+  }
+  if (/app.?check|attestation/i.test(msg)) {
+    return "Der Missbrauchsschutz (App Check) hat die Anfrage abgelehnt – bitte die App neu laden und noch einmal probieren.";
   }
   if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) {
     return "Das kostenlose Gemini-Kontingent ist für den Moment aufgebraucht – bitte später noch mal probieren.";
