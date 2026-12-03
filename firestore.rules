@@ -1,12 +1,17 @@
 rules_version = '2';
 
 // In der Firebase-Konsole unter Firestore Database -> Regeln komplett einfügen und "Veröffentlichen".
-// Jedes Gerät meldet sich automatisch anonym an; ohne Anmeldung ist kein Zugriff möglich.
+// Zugriff nur mit Google-Anmeldung UND wenn die E-Mail-Adresse im Dokument config/access
+// im Feld "emails" (Array, alles kleingeschrieben) steht. Dieses Dokument pflegt Jo in der Konsole.
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function signedIn() {
-      return request.auth != null;
+    function isFamily() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/config/access)
+        && request.auth.token.email.lower()
+          in get(/databases/$(database)/documents/config/access).data.emails;
     }
 
     function validRecipe(d) {
@@ -21,18 +26,24 @@ service cloud.firestore {
     }
 
     match /recipes/{id} {
-      allow read: if signedIn();
-      allow create, update: if signedIn() && id.size() <= 100 && validRecipe(request.resource.data);
-      allow delete: if signedIn();
+      allow read: if isFamily();
+      allow create, update: if isFamily() && id.size() <= 100 && validRecipe(request.resource.data);
+      allow delete: if isFamily();
     }
 
     match /weekplans/{week} {
-      allow read: if signedIn();
-      allow write: if signedIn() && week.size() <= 20 && request.resource.data.size() <= 10;
+      allow read: if isFamily();
+      allow write: if isFamily() && week.size() <= 20 && request.resource.data.size() <= 10;
     }
 
     match /meta/{doc} {
-      allow read, write: if signedIn();
+      allow read, write: if isFamily();
+    }
+
+    // Freigabeliste: nur über die Firebase-Konsole änderbar, nie aus der App.
+    match /config/{doc} {
+      allow read: if isFamily();
+      allow write: if false;
     }
   }
 }

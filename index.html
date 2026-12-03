@@ -35,6 +35,11 @@
   </div>
 </header>
 
+<div id="authBanner" class="auth-banner hidden" role="status">
+  <p id="authText"></p>
+  <button type="button" id="signInBtn" class="btn primary">Mit Google anmelden</button>
+</div>
+
 <main>
   <!-- Wochenplan-Ansicht -->
   <section id="weekView" class="view">
@@ -179,6 +184,7 @@
     <h2>Einstellungen</h2>
     <p class="field-label">Gemeinsame Daten</p>
     <p id="cloudStatus" class="field-hint"></p>
+    <button type="button" id="signOutBtn" class="btn hidden">Abmelden</button>
     <label>
       Google-Suche API-Key
       <input type="text" id="googleApiKey" placeholder="AIza..." />

@@ -91,6 +91,10 @@ const closeDetailBtn = document.getElementById("closeDetailBtn");
 const settingsBtn = document.getElementById("settingsBtn");
 const settingsModal = document.getElementById("settingsModal");
 const cloudStatusEl = document.getElementById("cloudStatus");
+const signOutBtn = document.getElementById("signOutBtn");
+const authBannerEl = document.getElementById("authBanner");
+const authTextEl = document.getElementById("authText");
+const signInBtn = document.getElementById("signInBtn");
 const googleApiKeyInput = document.getElementById("googleApiKey");
 const googleCseIdInput = document.getElementById("googleCseId");
 const themeSelect = document.getElementById("themeSelect");
@@ -657,7 +661,7 @@ nextWeekBtn.addEventListener("click", () => {
 //   recipes/{id}      -> { title, isOwn, sourceUrl, ingredients, instructions, thumbUrl, labels[], note, updatedAt }
 //   weekplans/{week}  -> { mon: recipeId|null, tue: ..., ..., updatedAt }   (week z. B. "2026-W49")
 //   meta/migration    -> Marker, dass die Daten aus dem alten Google Sheet einmalig uebernommen wurden
-// Alle Geraete melden sich anonym an (kein Login noetig); Zugriff regeln die Firestore-Regeln.
+// Anmeldung per Google; Zugriff nur fuer E-Mails aus config/access (siehe firestore.rules).
 
 let fb = null; // { app, db, fs } sobald Firebase bereit ist
 let fbStarting = null;
@@ -695,8 +699,7 @@ function startFirebase() {
         authMod.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
       }
       await auth.authStateReady();
-      if (!auth.currentUser) await authMod.signInAnonymously(auth);
-      fb = { app, db, fs: fsMod };
+      fb = { app, db, fs: fsMod, auth, authMod };
       return fb;
     })().catch((err) => {
       console.error("Firebase-Start fehlgeschlagen", err);
@@ -705,6 +708,12 @@ function startFirebase() {
     });
   }
   return fbStarting;
+}
+
+// Firebase nur fuer Schreib-/Lesezugriffe verwenden, wenn jemand angemeldet ist.
+async function getSignedInCloud() {
+  const cloud = await startFirebase();
+  return cloud && cloud.auth.currentUser && !accessDenied ? cloud : null;
 }
 
 function cleanForFirestore(recipe) {
@@ -751,6 +760,10 @@ function updateSyncStatus() {
     syncStatusEl.textContent = total === 0 ? "Verbinde…" : `${total} Änderung(en) offen`;
     return;
   }
+  if (!currentUser() || accessDenied) {
+    syncStatusEl.textContent = !currentUser() ? "Nicht angemeldet – nur auf diesem Gerät" : "Kein Zugriff – nur auf diesem Gerät";
+    return;
+  }
   syncStatusEl.textContent = total === 0 ? "Alles synchronisiert ✓" : `${total} Änderung(en) offen`;
 }
 
@@ -760,7 +773,7 @@ function flashSyncStatus(text) {
 }
 
 async function syncRecipe(recipe) {
-  const cloud = await startFirebase();
+  const cloud = await getSignedInCloud();
   if (!cloud) {
     updateSyncStatus();
     return;
@@ -788,7 +801,7 @@ async function syncRecipe(recipe) {
 }
 
 async function syncRecipeDelete(id) {
-  const cloud = await startFirebase();
+  const cloud = await getSignedInCloud();
   if (!cloud) return;
   try {
     await cloud.fs.deleteDoc(cloud.fs.doc(cloud.db, "recipes", id));
@@ -798,7 +811,7 @@ async function syncRecipeDelete(id) {
 }
 
 async function syncDay(weekKey, dayKey) {
-  const cloud = await startFirebase();
+  const cloud = await getSignedInCloud();
   if (!cloud) {
     updateSyncStatus();
     return;
@@ -824,6 +837,10 @@ async function syncDay(weekKey, dayKey) {
 async function syncAllPending() {
   if (!isCloudConfigured()) {
     alert("Firebase ist noch nicht eingerichtet – Änderungen bleiben vorerst nur auf diesem Gerät.");
+    return false;
+  }
+  if (!currentUser()) {
+    alert("Bitte zuerst oben mit Google anmelden – dann wird alles mit der Familie geteilt.");
     return false;
   }
   const jobs = getRecipes()
@@ -935,6 +952,147 @@ async function migrateFromSheetIfNeeded(cloud) {
   flashSyncStatus(`${recipes.length} Rezepte aus dem Google Sheet übernommen ✓`);
 }
 
+let cloudListening = false;
+let accessDenied = false;
+let authErrorText = "";
+let cloudUnsubs = [];
+
+function isPermissionDenied(err) {
+  return !!err && (err.code === "permission-denied" || /permission/i.test(String(err.message)));
+}
+
+function currentUser() {
+  return fb && fb.auth.currentUser ? fb.auth.currentUser : null;
+}
+
+// Anmeldebanner oben in der App: fordert zur Google-Anmeldung auf oder meldet fehlende Freischaltung.
+function renderAuthBanner() {
+  const user = currentUser();
+  let text = "";
+  let button = "";
+  if (isCloudConfigured() && fb) {
+    if (!user) {
+      text = "Melde dich einmal mit Google an, damit Rezepte und Wochenplan mit der Familie geteilt werden.";
+      button = "Mit Google anmelden";
+    } else if (accessDenied) {
+      text = `Das Konto ${user.email || ""} ist noch nicht freigeschaltet. Jo kann die Adresse in Firebase unter Firestore → config → access → emails eintragen.`;
+      button = "Anderes Google-Konto";
+    }
+  }
+  if (authErrorText) text = authErrorText;
+  authBannerEl.classList.toggle("hidden", !text);
+  authTextEl.textContent = text;
+  signInBtn.textContent = button || "Mit Google anmelden";
+  signInBtn.classList.toggle("hidden", !button && !authErrorText);
+}
+
+function authErrorMessage(err) {
+  const code = (err && err.code) || "";
+  if (code === "auth/unauthorized-domain") {
+    return "Diese Adresse ist in Firebase noch nicht freigegeben: Authentication → Einstellungen → Autorisierte Domains → josontag-git.github.io hinzufügen.";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "Die Google-Anmeldung ist in Firebase noch nicht aktiviert (Authentication → Anmeldemethode → Google).";
+  }
+  if (code === "auth/network-request-failed") return "Anmeldung fehlgeschlagen – keine Internetverbindung?";
+  return `Anmeldung fehlgeschlagen: ${String((err && err.message) || err).slice(0, 160)}`;
+}
+
+async function signInWithGoogle() {
+  // Popup direkt im Klick oeffnen (kein await davor), sonst blockt Safari es.
+  const cloud = fb;
+  if (!cloud) {
+    startFirebase();
+    alert("Firebase lädt noch – bitte gleich noch einmal tippen.");
+    return;
+  }
+  const { authMod, auth } = cloud;
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  authErrorText = "";
+  try {
+    await authMod.signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = (err && err.code) || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/operation-not-supported-in-this-environment" ||
+      code === "auth/web-storage-unsupported"
+    ) {
+      // Manche Umgebungen (z. B. Home-Bildschirm-Apps) erlauben kein Popup - dann per Weiterleitung.
+      await authMod.signInWithRedirect(auth, provider);
+      return;
+    }
+    console.error("Google-Anmeldung fehlgeschlagen", err);
+    authErrorText = authErrorMessage(err);
+    renderAuthBanner();
+  }
+}
+
+async function signOutCloud() {
+  if (!fb) return;
+  await fb.authMod.signOut(fb.auth);
+}
+
+function stopCloudSync() {
+  cloudUnsubs.forEach((unsub) => unsub());
+  cloudUnsubs = [];
+  cloudListening = false;
+  recipesFromServer = false;
+  weekplansFromServer = false;
+}
+
+function handleAccessDenied() {
+  accessDenied = true;
+  stopCloudSync();
+  renderAuthBanner();
+  updateSyncStatus();
+}
+
+async function startCloudSync(cloud) {
+  if (cloudListening) return;
+  cloudListening = true;
+  try {
+    await migrateFromSheetIfNeeded(cloud);
+  } catch (err) {
+    console.error("Uebernahme aus dem Google Sheet fehlgeschlagen", err);
+  }
+  if (!cloudListening) return; // inzwischen abgemeldet
+  const { fs, db } = cloud;
+  // Live-Updates: Aenderungen anderer Familienmitglieder erscheinen sofort.
+  // Snapshots nur aus dem Offline-Cache werden ignoriert, bis einmal der Server geantwortet hat,
+  // damit ein leerer Cache nie die lokale Kopie ueberschreibt.
+  const onListenError = (label) => (err) => {
+    console.error(label, err);
+    if (isPermissionDenied(err)) handleAccessDenied();
+  };
+  cloudUnsubs.push(
+    fs.onSnapshot(
+      fs.collection(db, "recipes"),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache && !recipesFromServer) return;
+        recipesFromServer = true;
+        mergeRemoteRecipes(snap.docs.map(recipeFromDoc));
+        updateSyncStatus();
+      },
+      onListenError("Rezepte-Listener")
+    ),
+    fs.onSnapshot(
+      fs.collection(db, "weekplans"),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache && !weekplansFromServer) return;
+        weekplansFromServer = true;
+        mergeRemoteWeekplans(weekplansFromSnapshot(snap));
+      },
+      onListenError("Wochenplan-Listener")
+    )
+  );
+  syncAllPending();
+}
+
 async function connectCloud() {
   if (!isCloudConfigured()) {
     updateSyncStatus();
@@ -945,37 +1103,28 @@ async function connectCloud() {
     flashSyncStatus("Verbindung fehlgeschlagen (offline?)");
     return;
   }
+  cloud.authMod.onAuthStateChanged(cloud.auth, (user) => {
+    accessDenied = false;
+    stopCloudSync();
+    if (user) startCloudSync(cloud);
+    renderAuthBanner();
+    updateSyncStatus();
+  });
   try {
-    await migrateFromSheetIfNeeded(cloud);
+    // Ergebnis einer Anmeldung per Weiterleitung abholen (falls das Popup nicht ging).
+    await cloud.authMod.getRedirectResult(cloud.auth);
   } catch (err) {
-    console.error("Uebernahme aus dem Google Sheet fehlgeschlagen", err);
+    console.error("Google-Anmeldung (Weiterleitung) fehlgeschlagen", err);
+    authErrorText = authErrorMessage(err);
+    renderAuthBanner();
   }
-  const { fs, db } = cloud;
-  // Live-Updates: Aenderungen anderer Familienmitglieder erscheinen sofort.
-  // Snapshots nur aus dem Offline-Cache werden ignoriert, bis einmal der Server geantwortet hat,
-  // damit ein leerer Cache nie die lokale Kopie ueberschreibt.
-  fs.onSnapshot(
-    fs.collection(db, "recipes"),
-    { includeMetadataChanges: true },
-    (snap) => {
-      if (snap.metadata.fromCache && !recipesFromServer) return;
-      recipesFromServer = true;
-      mergeRemoteRecipes(snap.docs.map(recipeFromDoc));
-    },
-    (err) => console.error("Rezepte-Listener", err)
-  );
-  fs.onSnapshot(
-    fs.collection(db, "weekplans"),
-    { includeMetadataChanges: true },
-    (snap) => {
-      if (snap.metadata.fromCache && !weekplansFromServer) return;
-      weekplansFromServer = true;
-      mergeRemoteWeekplans(weekplansFromSnapshot(snap));
-    },
-    (err) => console.error("Wochenplan-Listener", err)
-  );
-  syncAllPending();
 }
+
+signInBtn.addEventListener("click", () => signInWithGoogle());
+signOutBtn.addEventListener("click", async () => {
+  await signOutCloud();
+  settingsModal.classList.add("hidden");
+});
 
 // Wartet, bis ein gerade gefundener neuer Service Worker aktiv ist, damit der
 // anschliessende Reload schon vom neuen Worker bedient wird (max. 5 Sekunden).
@@ -1613,9 +1762,13 @@ suggestForm.addEventListener("submit", (e) => {
 // --- Settings ---
 
 settingsBtn.addEventListener("click", () => {
-  cloudStatusEl.textContent = isCloudConfigured()
-    ? `Verbunden mit Firebase-Projekt „${window.FIREBASE_CONFIG.projectId}“${fb ? " ✓" : " (verbinde…)"}`
-    : "Firebase ist noch nicht eingerichtet – Rezepte und Wochenplan liegen nur auf diesem Gerät.";
+  const user = currentUser();
+  cloudStatusEl.textContent = !isCloudConfigured()
+    ? "Firebase ist noch nicht eingerichtet – Rezepte und Wochenplan liegen nur auf diesem Gerät."
+    : user
+      ? `Angemeldet als ${user.email || user.displayName || "Google-Konto"}${accessDenied ? " (noch nicht freigeschaltet)" : " ✓"}`
+      : "Nicht angemeldet – oben auf „Mit Google anmelden“ tippen.";
+  signOutBtn.classList.toggle("hidden", !user);
   googleApiKeyInput.value = getGoogleApiKey();
   googleCseIdInput.value = getGoogleCseId();
   themeSelect.value = localStorage.getItem(STORAGE_THEME) || "system";

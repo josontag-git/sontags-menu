@@ -7,7 +7,7 @@ Dieses Dokument fasst zusammen, was beim Aufbau von "We're Hungry!" entschieden 
 Statische PWA (kein Build-Schritt, reines HTML/CSS/vanilla JS) zur gemeinsamen Essensplanung einer Familie:
 - Rezepte-Pool mit Titel, Quelle-URL oder "eigenes Rezept" (Zutaten/Zubereitung direkt in der App), Bild, Labels, Notiz.
 - Wochenplan: Rezepte per Pointer-Events-Drag&Drop (funktioniert auf Touch UND Maus) auf Wochentage ziehen.
-- Sync über **Cloud Firestore** (seit v2.0.0, vorher Google Sheet + Apps Script). Firebase JS SDK wird per dynamischem `import()` vom gstatic-CDN geladen (`FIREBASE_SDK` in `app.js`), Projekt-Konfiguration in `firebase-config.js`, Zugriffsregeln in `firestore.rules` (manuell in der Konsole veröffentlichen). Anonyme Anmeldung, Live-Updates per `onSnapshot`, Offline-Cache per `persistentLocalCache`. `localStorage` bleibt die lokale Kopie, aus der gerendert wird.
+- Sync über **Cloud Firestore** (seit v2.0.0, vorher Google Sheet + Apps Script). Firebase JS SDK wird per dynamischem `import()` vom gstatic-CDN geladen (`FIREBASE_SDK` in `app.js`), Projekt-Konfiguration in `firebase-config.js`, Zugriffsregeln in `firestore.rules` (manuell in der Konsole veröffentlichen). Google-Anmeldung (Popup, Fallback Redirect) mit Freigabeliste `config/access.emails` in Firestore, Live-Updates per `onSnapshot`, Offline-Cache per `persistentLocalCache`. `localStorage` bleibt die lokale Kopie, aus der gerendert wird.
 - Hosting: GitHub Pages, Repo `josontag-git/sontags-menu` (Name historisch, App heißt jetzt "We're Hungry!" – Repo-Rename bewusst nicht gemacht, siehe unten).
 
 ## Dateien im Überblick
@@ -29,7 +29,7 @@ Statische PWA (kein Build-Schritt, reines HTML/CSS/vanilla JS) zur gemeinsamen E
 
 4. **Service-Worker-Caching war mehrfach Ursache für "alte Version bleibt hängen".** Deshalb: App-Shell läuft Network-first (siehe `sw.js`), und der ⟳-Button ruft zusätzlich `registration.update()` auf und lädt danach per `location.reload()` neu – garantiert immer den aktuellsten Stand.
 
-5. **Firebase-Konfiguration ist absichtlich im öffentlichen Repo sichtbar.** Bewusste Risikoabwägung (siehe README) – anonyme Anmeldung, damit kein Gerät manuell eingerichtet werden muss.
+5. **Firebase-Konfiguration ist absichtlich im öffentlichen Repo sichtbar.** Bewusste Risikoabwägung (siehe README) – Schutz über Google-Anmeldung plus E-Mail-Freigabeliste in den Regeln.
 
 6. **Repo-Name vs. App-Name:** Die GitHub-Pages-URL lautet weiterhin `.../sontags-menu/`, obwohl die App "We're Hungry!" heißt – ein Rename würde alle bereits auf Home-Bildschirmen gespeicherten Verknüpfungen der Familie brechen. Bewusst so gelassen, bis der Nutzer explizit einen Wechsel wünscht.
 
@@ -48,4 +48,4 @@ Bei jeder inhaltlichen Änderung an `app.js`, `index.html` oder `style.css`:
 
 ## Testing-Hinweis
 
-Es gibt keine automatisierten Tests. Lokal lässt sich die Firebase-Anbindung mit dem Firebase-Emulator testen (`firebase emulators:start --project demo-hungry` mit Firestore auf 8080 und Auth auf 9099, `firestore.rules` einbinden). Mit `window.FIREBASE_EMULATOR = true` und einer Dummy-Konfiguration (`projectId: "demo-hungry"`) in `firebase-config.js` verbindet sich die App mit dem Emulator statt mit dem echten Projekt. Nie Testdaten in das echte Familienprojekt schreiben.
+Es gibt keine automatisierten Tests. Lokal lässt sich die Firebase-Anbindung mit dem Firebase-Emulator testen (`firebase emulators:start --project demo-hungry` mit Firestore auf 8080 und Auth auf 9099, `firestore.rules` einbinden). Google-Anmeldung im Emulator per `signInWithCredential(GoogleAuthProvider.credential(JSON.stringify({sub, email, email_verified: true})))`, Freigabeliste per REST mit `Authorization: Bearer owner` anlegen. Mit `window.FIREBASE_EMULATOR = true` und einer Dummy-Konfiguration (`projectId: "demo-hungry"`) in `firebase-config.js` verbindet sich die App mit dem Emulator statt mit dem echten Projekt. Nie Testdaten in das echte Familienprojekt schreiben.
