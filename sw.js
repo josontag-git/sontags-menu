@@ -1,13 +1,13 @@
-const CACHE_NAME = "were-hungry-v13";
+const CACHE_NAME = "were-hungry-v14";
 
 // App-Shell: aendert sich mit jedem Release, wird per Network-first geladen,
 // damit nach einem Deploy nie eine veraltete Version haengen bleibt.
-const SHELL_FILES = new Set(["", "index.html", "style.css", "app.js", "manifest.json"]);
+const SHELL_FILES = new Set(["", "index.html", "style.css", "app.js", "firebase-config.js", "manifest.json"]);
 
 // Statische Assets: aendern sich praktisch nie, Cache-first spart unnoetige Requests.
 const STATIC_ASSETS = ["icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png"];
 
-const ASSETS = ["./", "index.html", "style.css", "app.js", "manifest.json", ...STATIC_ASSETS];
+const ASSETS = ["./", "index.html", "style.css", "app.js", "firebase-config.js", "manifest.json", ...STATIC_ASSETS];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

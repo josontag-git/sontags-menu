@@ -1,7 +1,6 @@
 const STORAGE_RECIPES = "recipes";
 const STORAGE_WEEKPLANS = "weekPlans";
 const STORAGE_PENDING_DAYS = "pendingWeekDays";
-const STORAGE_SCRIPT_URL = "scriptUrl";
 const STORAGE_THEME = "themeMode";
 const STORAGE_LABEL_FILTER = "activeLabelFilters";
 const STORAGE_GOOGLE_API_KEY = "googleApiKey";
@@ -9,13 +8,18 @@ const STORAGE_GOOGLE_CSE_ID = "googleCseId";
 const STORAGE_SUGGESTIONS = "lastSuggestions";
 const STORAGE_SUGGESTIONS_SHOWN = "shownSuggestionTitles";
 
-// Standard-Verbindung zum gemeinsamen Familien-Sheet. In den Einstellungen ueberschreibbar.
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcjCF7uwjXXsK7DJH_QvxpaGGoU3RT0MtnHQumsFFIkwJtVXr0H1WTk/exec";
+// Firebase JS SDK vom offiziellen CDN (kein Build-Schritt noetig). Die Projekt-Konfiguration
+// steht in firebase-config.js.
+const FIREBASE_SDK = "https://www.gstatic.com/firebasejs/13.4.0";
+
+// Altes Google Sheet (Apps Script). Wird nur noch einmalig gelesen, um die Daten nach
+// Firestore zu uebernehmen (siehe migrateFromSheetIfNeeded).
+const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcjCF7uwjXXsK7DJH_QvxpaGGoU3RT0MtnHQumsFFIkwJtVXr0H1WTk/exec";
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "1.5.0";
-const APP_RELEASED_AT = "2026-12-03T21:30:00+01:00";
+const APP_VERSION = "2.0.0";
+const APP_RELEASED_AT = "2026-12-03T22:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -86,7 +90,11 @@ const closeDetailBtn = document.getElementById("closeDetailBtn");
 
 const settingsBtn = document.getElementById("settingsBtn");
 const settingsModal = document.getElementById("settingsModal");
-const scriptUrlInput = document.getElementById("scriptUrl");
+const cloudStatusEl = document.getElementById("cloudStatus");
+const signOutBtn = document.getElementById("signOutBtn");
+const authBannerEl = document.getElementById("authBanner");
+const authTextEl = document.getElementById("authText");
+const signInBtn = document.getElementById("signInBtn");
 const googleApiKeyInput = document.getElementById("googleApiKey");
 const googleCseIdInput = document.getElementById("googleCseId");
 const themeSelect = document.getElementById("themeSelect");
@@ -128,9 +136,6 @@ function markDayPending(weekKey, dayKey) {
 function unmarkDayPending(weekKey, dayKey) {
   const key = `${weekKey}_${dayKey}`;
   savePendingDays(getPendingDays().filter((k) => k !== key));
-}
-function getScriptUrl() {
-  return localStorage.getItem(STORAGE_SCRIPT_URL) || DEFAULT_SCRIPT_URL;
 }
 function getGoogleApiKey() {
   return localStorage.getItem(STORAGE_GOOGLE_API_KEY) || "";
@@ -650,16 +655,127 @@ nextWeekBtn.addEventListener("click", () => {
   renderWeek();
 });
 
-// --- Sync status ---
+// --- Firebase (Firestore) sync ---
+//
+// Datenmodell in Firestore:
+//   recipes/{id}      -> { title, isOwn, sourceUrl, ingredients, instructions, thumbUrl, labels[], note, updatedAt }
+//   weekplans/{week}  -> { mon: recipeId|null, tue: ..., ..., updatedAt }   (week z. B. "2026-W49")
+//   meta/migration    -> Marker, dass die Daten aus dem alten Google Sheet einmalig uebernommen wurden
+// Anmeldung per Google; Zugriff nur fuer E-Mails aus config/access (siehe firestore.rules).
+
+let fb = null; // { app, db, fs } sobald Firebase bereit ist
+let fbStarting = null;
+let recipesFromServer = false;
+let weekplansFromServer = false;
+
+function isCloudConfigured() {
+  const cfg = window.FIREBASE_CONFIG;
+  return !!(cfg && cfg.apiKey && cfg.projectId);
+}
+
+function startFirebase() {
+  if (!isCloudConfigured()) return Promise.resolve(null);
+  if (!fbStarting) {
+    fbStarting = (async () => {
+      const [appMod, fsMod, authMod] = await Promise.all([
+        import(`${FIREBASE_SDK}/firebase-app.js`),
+        import(`${FIREBASE_SDK}/firebase-firestore.js`),
+        import(`${FIREBASE_SDK}/firebase-auth.js`),
+      ]);
+      const app = appMod.initializeApp(window.FIREBASE_CONFIG);
+      if (window.FIREBASE_APPCHECK_SITE_KEY && !window.FIREBASE_EMULATOR) {
+        // App Check (reCAPTCHA Enterprise) - Firebase AI Logic nimmt Gemini-Anfragen nur damit an.
+        try {
+          const acMod = await import(`${FIREBASE_SDK}/firebase-app-check.js`);
+          acMod.initializeAppCheck(app, {
+            provider: new acMod.ReCaptchaEnterpriseProvider(window.FIREBASE_APPCHECK_SITE_KEY),
+            isTokenAutoRefreshEnabled: true,
+          });
+        } catch (err) {
+          console.error("App Check konnte nicht gestartet werden", err);
+        }
+      }
+      let db;
+      try {
+        // Offline-Cache im Browser: Aenderungen ohne Netz werden gemerkt und spaeter hochgeladen.
+        db = fsMod.initializeFirestore(app, {
+          localCache: fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() }),
+        });
+      } catch (err) {
+        db = fsMod.getFirestore(app);
+      }
+      const auth = authMod.getAuth(app);
+      if (window.FIREBASE_EMULATOR) {
+        // Nur fuer lokale Tests mit dem Firebase-Emulator.
+        fsMod.connectFirestoreEmulator(db, "127.0.0.1", 8080);
+        authMod.connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
+      }
+      await auth.authStateReady();
+      fb = { app, db, fs: fsMod, auth, authMod };
+      return fb;
+    })().catch((err) => {
+      console.error("Firebase-Start fehlgeschlagen", err);
+      fbStarting = null; // beim naechsten Versuch erneut probieren
+      return null;
+    });
+  }
+  return fbStarting;
+}
+
+// Firebase nur fuer Schreib-/Lesezugriffe verwenden, wenn jemand angemeldet ist.
+async function getSignedInCloud() {
+  const cloud = await startFirebase();
+  return cloud && cloud.auth.currentUser && !accessDenied ? cloud : null;
+}
+
+function cleanForFirestore(recipe) {
+  // Alles als Text speichern - aus dem Sheet koennen z. B. Zahlen oder Datumswerte kommen.
+  const str = (v, max) => (v === undefined || v === null ? "" : String(v)).slice(0, max);
+  return {
+    title: str(recipe.title, 300),
+    isOwn: recipe.isOwn === true || recipe.isOwn === "TRUE" || recipe.isOwn === "true",
+    sourceUrl: str(recipe.sourceUrl, 2000),
+    ingredients: str(recipe.ingredients, 20000),
+    instructions: str(recipe.instructions, 40000),
+    thumbUrl: str(recipe.thumbUrl, 4000),
+    labels: Array.isArray(recipe.labels) ? recipe.labels.slice(0, 30).map((l) => String(l)) : [],
+    note: str(recipe.note, 5000),
+  };
+}
+
+function recipeFromDoc(d) {
+  const data = d.data();
+  return {
+    id: d.id,
+    title: data.title || "",
+    isOwn: !!data.isOwn,
+    sourceUrl: data.sourceUrl || "",
+    ingredients: data.ingredients || "",
+    instructions: data.instructions || "",
+    thumbUrl: data.thumbUrl || "",
+    labels: Array.isArray(data.labels) ? data.labels : [],
+    note: data.note || "",
+    // Offline angelegte/geaenderte Rezepte gelten erst nach Bestaetigung durch den Server als synchron.
+    synced: !d.metadata.hasPendingWrites,
+  };
+}
 
 function updateSyncStatus() {
-  if (!getScriptUrl()) {
-    syncStatusEl.textContent = "";
+  if (!isCloudConfigured()) {
+    syncStatusEl.textContent = "Nur auf diesem Gerät gespeichert (Firebase nicht eingerichtet)";
     return;
   }
   const pendingRecipes = getRecipes().filter((r) => !r.synced).length;
   const pendingDays = getPendingDays().length;
   const total = pendingRecipes + pendingDays;
+  if (!fb) {
+    syncStatusEl.textContent = total === 0 ? "Verbinde…" : `${total} Änderung(en) offen`;
+    return;
+  }
+  if (!currentUser() || accessDenied) {
+    syncStatusEl.textContent = !currentUser() ? "Nicht angemeldet – nur auf diesem Gerät" : "Kein Zugriff – nur auf diesem Gerät";
+    return;
+  }
   syncStatusEl.textContent = total === 0 ? "Alles synchronisiert ✓" : `${total} Änderung(en) offen`;
 }
 
@@ -668,31 +784,18 @@ function flashSyncStatus(text) {
   setTimeout(updateSyncStatus, 2500);
 }
 
-// --- Google Sheets sync ---
-
 async function syncRecipe(recipe) {
-  const url = getScriptUrl();
-  if (!url) {
+  const cloud = await getSignedInCloud();
+  if (!cloud) {
     updateSyncStatus();
     return;
   }
+  const { fs, db } = cloud;
   try {
-    await fetch(url, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({
-        type: "recipe",
-        id: recipe.id,
-        title: recipe.title,
-        isOwn: !!recipe.isOwn,
-        sourceUrl: recipe.sourceUrl || "",
-        ingredients: recipe.ingredients || "",
-        instructions: recipe.instructions || "",
-        thumbUrl: recipe.thumbUrl || "",
-        labels: recipe.labels || [],
-        note: recipe.note || "",
-      }),
+    // Promise erfuellt sich erst, wenn der Server die Aenderung bestaetigt hat (offline: spaeter).
+    await fs.setDoc(fs.doc(db, "recipes", recipe.id), {
+      ...cleanForFirestore(recipe),
+      updatedAt: fs.serverTimestamp(),
     });
     const recipes = getRecipes();
     const target = recipes.find((r) => r.id === recipe.id);
@@ -703,94 +806,86 @@ async function syncRecipe(recipe) {
       renderWeekPool();
     }
   } catch (err) {
+    console.error("Rezept speichern fehlgeschlagen", err);
     // bleibt als "offen" markiert, wird beim naechsten Sync erneut versucht
   }
   updateSyncStatus();
 }
 
 async function syncRecipeDelete(id) {
-  const url = getScriptUrl();
-  if (!url) return;
+  const cloud = await getSignedInCloud();
+  if (!cloud) return;
   try {
-    await fetch(url, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ type: "recipe", id, deleted: true }),
-    });
+    await cloud.fs.deleteDoc(cloud.fs.doc(cloud.db, "recipes", id));
   } catch (err) {
-    // Loeschung wird beim Aktualisieren evtl. erneut noetig, akzeptabel fuer diesen Anwendungsfall
+    console.error("Rezept loeschen fehlgeschlagen", err);
   }
 }
 
 async function syncDay(weekKey, dayKey) {
-  const url = getScriptUrl();
-  if (!url) {
+  const cloud = await getSignedInCloud();
+  if (!cloud) {
     updateSyncStatus();
     return;
   }
+  const { fs, db } = cloud;
   const plans = getWeekPlans();
-  const recipeId = (plans[weekKey] && plans[weekKey][dayKey]) || "";
+  const recipeId = (plans[weekKey] && plans[weekKey][dayKey]) || null;
   try {
-    await fetch(url, {
-      method: "POST",
-      mode: "no-cors",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify({ type: "weekplan", week: weekKey, day: dayKey, recipeId }),
-    });
-    unmarkDayPending(weekKey, dayKey);
+    await fs.setDoc(
+      fs.doc(db, "weekplans", weekKey),
+      { [dayKey]: recipeId, updatedAt: fs.serverTimestamp() },
+      { merge: true }
+    );
+    // Nur als erledigt markieren, wenn der Tag inzwischen nicht erneut geaendert wurde.
+    const now = getWeekPlans();
+    if (((now[weekKey] && now[weekKey][dayKey]) || null) === recipeId) unmarkDayPending(weekKey, dayKey);
   } catch (err) {
-    // bleibt als "offen" markiert
+    console.error("Wochenplan speichern fehlgeschlagen", err);
   }
   updateSyncStatus();
 }
 
 async function syncAllPending() {
-  const url = getScriptUrl();
-  if (!url) {
-    alert("Bitte zuerst in den Einstellungen die Apps-Script-URL hinterlegen.");
-    return;
+  if (!isCloudConfigured()) {
+    alert("Firebase ist noch nicht eingerichtet – Änderungen bleiben vorerst nur auf diesem Gerät.");
+    return false;
   }
-  const pendingRecipes = getRecipes().filter((r) => !r.synced);
-  for (const r of pendingRecipes) await syncRecipe(r);
-  const pendingDays = getPendingDays();
-  for (const key of pendingDays) {
+  if (!currentUser()) {
+    alert("Bitte zuerst oben mit Google anmelden – dann wird alles mit der Familie geteilt.");
+    return false;
+  }
+  const jobs = getRecipes()
+    .filter((r) => !r.synced)
+    .map((r) => syncRecipe(r));
+  getPendingDays().forEach((key) => {
     const idx = key.lastIndexOf("_");
-    await syncDay(key.slice(0, idx), key.slice(idx + 1));
-  }
+    jobs.push(syncDay(key.slice(0, idx), key.slice(idx + 1)));
+  });
+  await Promise.all(jobs);
+  return true;
 }
 
 saveWeekBtn.addEventListener("click", async () => {
-  await syncAllPending();
-  flashSyncStatus("Woche gespeichert ✓");
+  syncStatusEl.textContent = "Speichere…";
+  if (await syncAllPending()) flashSyncStatus("Woche gespeichert ✓");
 });
 
-async function pullFromSheet(showStatus) {
-  const url = getScriptUrl();
-  if (!url) return;
-  try {
-    const res = await fetch(url, { method: "GET" });
-    if (!res.ok) throw new Error("bad status");
-    const data = await res.json();
-    mergeRemote(data);
-    if (showStatus) flashSyncStatus("Aktualisiert ✓");
-  } catch (err) {
-    if (showStatus) flashSyncStatus("Aktualisierung fehlgeschlagen (offline?)");
-  }
-}
-
-function mergeRemote(data) {
+function mergeRemoteRecipes(remoteRecipes) {
   const localRecipes = getRecipes();
-  const remoteRecipes = (data.recipes || []).map((r) => ({ ...r, synced: true }));
   const merged = remoteRecipes.slice();
   localRecipes.forEach((local) => {
     if (!local.synced && !merged.find((m) => m.id === local.id)) merged.push(local);
   });
   saveRecipes(merged);
+  renderPool();
+  renderWeek();
+  renderSuggestions();
+}
 
+function mergeRemoteWeekplans(remotePlans) {
   const pendingDays = getPendingDays();
   const localPlans = getWeekPlans();
-  const remotePlans = data.weekplans || {};
   const mergedPlans = JSON.parse(JSON.stringify(remotePlans));
   pendingDays.forEach((key) => {
     const idx = key.lastIndexOf("_");
@@ -800,11 +895,248 @@ function mergeRemote(data) {
     mergedPlans[weekKey][dayKey] = (localPlans[weekKey] || {})[dayKey] || null;
   });
   saveWeekPlans(mergedPlans);
-
-  renderPool();
   renderWeek();
-  renderSuggestions();
 }
+
+function weekplansFromSnapshot(snap) {
+  const result = {};
+  snap.docs.forEach((d) => {
+    const data = d.data();
+    const week = {};
+    DAYS.forEach(({ key }) => {
+      if (data[key]) week[key] = String(data[key]);
+    });
+    if (Object.keys(week).length) result[d.id] = week;
+  });
+  return result;
+}
+
+// Einmalige Uebernahme der Daten aus dem alten Google Sheet. Laeuft auf dem ersten Geraet,
+// das die neue Version oeffnet; danach verhindert meta/migration eine Wiederholung.
+async function migrateFromSheetIfNeeded(cloud) {
+  const { fs, db } = cloud;
+  const markerRef = fs.doc(db, "meta", "migration");
+  const marker = await fs.getDocFromServer(markerRef).catch(() => null);
+  if (!marker || marker.exists()) return; // offline oder schon erledigt
+
+  let source = "google-sheet";
+  let data = null;
+  try {
+    const res = await fetch(LEGACY_SHEET_URL, { method: "GET" });
+    if (res.ok) data = await res.json();
+  } catch (err) {
+    data = null;
+  }
+  if (!data || !Array.isArray(data.recipes)) {
+    // Sheet nicht erreichbar: die lokale Kopie auf diesem Geraet ist der letzte Stand des Sheets.
+    source = "local-copy";
+    data = { recipes: getRecipes(), weekplans: getWeekPlans() };
+  }
+  const recipes = data.recipes.filter((r) => r && r.id);
+  const weekplans = data.weekplans || {};
+  if (!recipes.length && !Object.keys(weekplans).length) return; // nichts zu uebernehmen
+
+  flashSyncStatus("Übernehme Daten aus dem Google Sheet…");
+  const writes = [];
+  recipes.forEach((r) =>
+    writes.push([fs.doc(db, "recipes", String(r.id)), { ...cleanForFirestore(r), updatedAt: fs.serverTimestamp() }])
+  );
+  Object.keys(weekplans).forEach((week) => {
+    const days = {};
+    DAYS.forEach(({ key }) => {
+      if (weekplans[week] && weekplans[week][key]) days[key] = String(weekplans[week][key]);
+    });
+    if (Object.keys(days).length) {
+      writes.push([fs.doc(db, "weekplans", week), { ...days, updatedAt: fs.serverTimestamp() }]);
+    }
+  });
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = fs.writeBatch(db);
+    writes.slice(i, i + 400).forEach(([ref, value]) => batch.set(ref, value, { merge: true }));
+    await batch.commit();
+  }
+  await fs.setDoc(markerRef, {
+    source,
+    recipes: recipes.length,
+    weeks: Object.keys(weekplans).length,
+    at: fs.serverTimestamp(),
+  });
+  flashSyncStatus(`${recipes.length} Rezepte aus dem Google Sheet übernommen ✓`);
+}
+
+let cloudListening = false;
+let accessDenied = false;
+let authErrorText = "";
+let cloudUnsubs = [];
+
+function isPermissionDenied(err) {
+  return !!err && (err.code === "permission-denied" || /permission/i.test(String(err.message)));
+}
+
+function currentUser() {
+  return fb && fb.auth.currentUser ? fb.auth.currentUser : null;
+}
+
+// Anmeldebanner oben in der App: fordert zur Google-Anmeldung auf oder meldet fehlende Freischaltung.
+function renderAuthBanner() {
+  const user = currentUser();
+  let text = "";
+  let button = "";
+  if (isCloudConfigured() && fb) {
+    if (!user) {
+      text = "Melde dich einmal mit Google an, damit Rezepte und Wochenplan mit der Familie geteilt werden.";
+      button = "Mit Google anmelden";
+    } else if (accessDenied) {
+      text = `Das Konto ${user.email || ""} ist noch nicht freigeschaltet. Jo kann die Adresse in Firebase unter Firestore → config → access → emails eintragen.`;
+      button = "Anderes Google-Konto";
+    }
+  }
+  if (authErrorText) text = authErrorText;
+  authBannerEl.classList.toggle("hidden", !text);
+  authTextEl.textContent = text;
+  signInBtn.textContent = button || "Mit Google anmelden";
+  signInBtn.classList.toggle("hidden", !button && !authErrorText);
+}
+
+function authErrorMessage(err) {
+  const code = (err && err.code) || "";
+  if (code === "auth/unauthorized-domain") {
+    return "Diese Adresse ist in Firebase noch nicht freigegeben: Authentication → Einstellungen → Autorisierte Domains → josontag-git.github.io hinzufügen.";
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "Die Google-Anmeldung ist in Firebase noch nicht aktiviert (Authentication → Anmeldemethode → Google).";
+  }
+  if (code === "auth/network-request-failed") return "Anmeldung fehlgeschlagen – keine Internetverbindung?";
+  return `Anmeldung fehlgeschlagen: ${String((err && err.message) || err).slice(0, 160)}`;
+}
+
+async function signInWithGoogle() {
+  // Popup direkt im Klick oeffnen (kein await davor), sonst blockt Safari es.
+  const cloud = fb;
+  if (!cloud) {
+    startFirebase();
+    alert("Firebase lädt noch – bitte gleich noch einmal tippen.");
+    return;
+  }
+  const { authMod, auth } = cloud;
+  const provider = new authMod.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
+  authErrorText = "";
+  try {
+    await authMod.signInWithPopup(auth, provider);
+  } catch (err) {
+    const code = (err && err.code) || "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+    if (
+      code === "auth/popup-blocked" ||
+      code === "auth/operation-not-supported-in-this-environment" ||
+      code === "auth/web-storage-unsupported"
+    ) {
+      // Manche Umgebungen (z. B. Home-Bildschirm-Apps) erlauben kein Popup - dann per Weiterleitung.
+      await authMod.signInWithRedirect(auth, provider);
+      return;
+    }
+    console.error("Google-Anmeldung fehlgeschlagen", err);
+    authErrorText = authErrorMessage(err);
+    renderAuthBanner();
+  }
+}
+
+async function signOutCloud() {
+  if (!fb) return;
+  await fb.authMod.signOut(fb.auth);
+}
+
+function stopCloudSync() {
+  cloudUnsubs.forEach((unsub) => unsub());
+  cloudUnsubs = [];
+  cloudListening = false;
+  recipesFromServer = false;
+  weekplansFromServer = false;
+}
+
+function handleAccessDenied() {
+  accessDenied = true;
+  stopCloudSync();
+  renderAuthBanner();
+  updateSyncStatus();
+}
+
+async function startCloudSync(cloud) {
+  if (cloudListening) return;
+  cloudListening = true;
+  try {
+    await migrateFromSheetIfNeeded(cloud);
+  } catch (err) {
+    console.error("Uebernahme aus dem Google Sheet fehlgeschlagen", err);
+  }
+  if (!cloudListening) return; // inzwischen abgemeldet
+  const { fs, db } = cloud;
+  // Live-Updates: Aenderungen anderer Familienmitglieder erscheinen sofort.
+  // Snapshots nur aus dem Offline-Cache werden ignoriert, bis einmal der Server geantwortet hat,
+  // damit ein leerer Cache nie die lokale Kopie ueberschreibt.
+  const onListenError = (label) => (err) => {
+    console.error(label, err);
+    if (isPermissionDenied(err)) handleAccessDenied();
+  };
+  cloudUnsubs.push(
+    fs.onSnapshot(
+      fs.collection(db, "recipes"),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache && !recipesFromServer) return;
+        recipesFromServer = true;
+        mergeRemoteRecipes(snap.docs.map(recipeFromDoc));
+        updateSyncStatus();
+      },
+      onListenError("Rezepte-Listener")
+    ),
+    fs.onSnapshot(
+      fs.collection(db, "weekplans"),
+      { includeMetadataChanges: true },
+      (snap) => {
+        if (snap.metadata.fromCache && !weekplansFromServer) return;
+        weekplansFromServer = true;
+        mergeRemoteWeekplans(weekplansFromSnapshot(snap));
+      },
+      onListenError("Wochenplan-Listener")
+    )
+  );
+  syncAllPending();
+}
+
+async function connectCloud() {
+  if (!isCloudConfigured()) {
+    updateSyncStatus();
+    return;
+  }
+  const cloud = await startFirebase();
+  if (!cloud) {
+    flashSyncStatus("Verbindung fehlgeschlagen (offline?)");
+    return;
+  }
+  cloud.authMod.onAuthStateChanged(cloud.auth, (user) => {
+    accessDenied = false;
+    stopCloudSync();
+    if (user) startCloudSync(cloud);
+    renderAuthBanner();
+    updateSyncStatus();
+  });
+  try {
+    // Ergebnis einer Anmeldung per Weiterleitung abholen (falls das Popup nicht ging).
+    await cloud.authMod.getRedirectResult(cloud.auth);
+  } catch (err) {
+    console.error("Google-Anmeldung (Weiterleitung) fehlgeschlagen", err);
+    authErrorText = authErrorMessage(err);
+    renderAuthBanner();
+  }
+}
+
+signInBtn.addEventListener("click", () => signInWithGoogle());
+signOutBtn.addEventListener("click", async () => {
+  await signOutCloud();
+  settingsModal.classList.add("hidden");
+});
 
 // Wartet, bis ein gerade gefundener neuer Service Worker aktiv ist, damit der
 // anschliessende Reload schon vom neuen Worker bedient wird (max. 5 Sekunden).
@@ -1090,10 +1422,7 @@ autoThumbBtn.addEventListener("click", async () => {
   }
 });
 
-// --- Vorschläge (Gemini über das Apps-Script-Backend) ---
-//
-// Der Gemini-API-Key liegt ausschließlich in den Skripteigenschaften von Apps Script,
-// die App ruft nur die Web-App-URL mit ?action=suggestions auf.
+// --- Vorschläge (Gemini über Firebase AI Logic) ---
 
 const suggestForm = document.getElementById("suggestForm");
 const suggestWishInput = document.getElementById("suggestWish");
@@ -1242,20 +1571,142 @@ function renderSuggestions() {
   list.forEach((s) => suggestListEl.appendChild(createSuggestionCard(s)));
 }
 
+// --- Gemini ueber Firebase AI Logic ---
+//
+// Der Gemini-Schluessel liegt nur in Firebase (AI Logic verwaltet ihn), nie in der App oder im Repo.
+// Optional laesst sich ein Modell per localStorage "geminiModel" erzwingen.
+const GEMINI_DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"];
+let aiModule = null;
+
+async function getGeminiModel(cloud, modelName) {
+  if (!aiModule) aiModule = await import(`${FIREBASE_SDK}/firebase-ai.js`);
+  const ai = aiModule.getAI(cloud.app, { backend: new aiModule.GoogleAIBackend() });
+  return aiModule.getGenerativeModel(ai, {
+    model: modelName,
+    tools: [{ googleSearch: {} }],
+    generationConfig: { temperature: 0.9 },
+  });
+}
+
+function normalizeTitle(t) {
+  return String(t || "").toLowerCase().replace(/[^a-z0-9äöüß]/g, "");
+}
+
+function buildSuggestionPrompt(recipes, count, wish, exclude) {
+  const lines = recipes.slice(0, 150).map((r) => {
+    const parts = ["- " + r.title];
+    if (r.labels && r.labels.length) parts.push("[" + r.labels.join(", ") + "]");
+    if (r.sourceUrl) parts.push("(" + hostnameFromUrl(r.sourceUrl) + ")");
+    if (r.note) parts.push("Notiz: " + String(r.note).slice(0, 80));
+    return parts.join(" ");
+  });
+
+  return [
+    "Du bist ein Koch-Assistent für eine deutsche Familie, die mit dem Thermomix kocht.",
+    "Hier sind die Rezepte, die die Familie bereits gerne kocht:",
+    lines.length ? lines.join("\n") : "(noch keine Rezepte – schlage beliebte Familiengerichte vor)",
+    "",
+    "Aufgabe: Schlage " + count + " NEUE Rezepte vor, die zum Geschmack dieser Familie passen,",
+    "aber noch nicht in der Liste stehen. Mische Abwechslung und Vertrautes.",
+    "Etwa die Hälfte soll von Cookidoo (cookidoo.de, offizielle Thermomix-Rezepte) stammen,",
+    "der Rest von bekannten deutschsprachigen Rezeptseiten (z. B. chefkoch.de, lecker.de, eatsmarter.de, kitchenstories.com).",
+    wish ? "Besonderer Wunsch der Familie für diese Vorschläge: " + wish : "",
+    exclude.length ? "Diese Rezepte wurden schon vorgeschlagen, bitte NICHT erneut: " + exclude.join("; ") : "",
+    "",
+    "Nutze die Google-Suche, um für jedes Rezept eine ECHTE, existierende Rezept-URL zu finden.",
+    "Erfinde keine URLs. Wenn du keine exakte URL findest, lass das Feld url leer.",
+    "",
+    "Antworte AUSSCHLIESSLICH mit einem JSON-Array ohne Markdown, in diesem Format:",
+    '[{"title":"Rezeptname","source":"cookidoo oder web","url":"https://...",' +
+      '"description":"1 Satz, was das Gericht ist","reason":"1 kurzer Satz, warum es passt (mit Bezug auf ein vorhandenes Rezept)",' +
+      '"labels":["passende Labels, gern aus den vorhandenen"]}]',
+  ]
+    .filter((l) => l !== "")
+    .join("\n");
+}
+
+// Kein JSON-Schema-Modus, weil der sich nicht bei allen Modellen mit Search-Grounding
+// kombinieren laesst - das JSON wird aus dem Text geparst.
+function parseSuggestions(text) {
+  if (!text) return [];
+  const raw = String(text).replace(/```(?:json)?/gi, "");
+  const start = raw.indexOf("[");
+  const end = raw.lastIndexOf("]");
+  if (start === -1 || end <= start) return [];
+  let arr;
+  try {
+    arr = JSON.parse(raw.slice(start, end + 1));
+  } catch (err) {
+    return [];
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .filter((s) => s && typeof s === "object")
+    .map((s) => {
+      const url = String(s.url || "").trim();
+      const out = {
+        title: String(s.title || "").trim(),
+        source: s.source === "cookidoo" || /cookidoo\./i.test(url) ? "cookidoo" : "web",
+        url: /^https?:\/\//i.test(url) ? url : "",
+        description: String(s.description || "").trim(),
+        reason: String(s.reason || "").trim(),
+        labels: Array.isArray(s.labels)
+          ? s.labels.map((l) => String(l).trim()).filter(Boolean).slice(0, 5)
+          : [],
+      };
+      if (!out.url) {
+        out.url =
+          out.source === "cookidoo"
+            ? "https://cookidoo.de/search/de-DE?query=" + encodeURIComponent(out.title)
+            : "https://www.google.com/search?q=" + encodeURIComponent(out.title + " Rezept");
+        out.isSearchLink = true;
+      }
+      return out;
+    });
+}
+
+function geminiErrorText(err) {
+  const msg = String((err && err.message) || err || "");
+  if (/api[- ]?not[- ]?enabled|has not been used|SERVICE_DISABLED|firebasevertexai|AI Logic/i.test(msg)) {
+    return "Gemini ist in Firebase noch nicht freigeschaltet (Firebase-Konsole → AI Logic → Jetzt starten, siehe README).";
+  }
+  if (/app.?check|attestation/i.test(msg)) {
+    return "Der Missbrauchsschutz (App Check) hat die Anfrage abgelehnt – bitte die App neu laden und noch einmal probieren.";
+  }
+  if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) {
+    return "Das kostenlose Gemini-Kontingent ist für den Moment aufgebraucht – bitte später noch mal probieren.";
+  }
+  return `Das hat nicht geklappt: ${msg.slice(0, 200)}`;
+}
+
+// Holt fuer die Vorschlaege im Hintergrund die Vorschaubilder (og:image) - best effort.
+function enrichSuggestionThumbs(list) {
+  list
+    .filter((s) => s.url && !s.isSearchLink && !s.thumbUrl)
+    .forEach((s) => {
+      tryOgImageScrape(s.url)
+        .then((img) => {
+          if (!img) return;
+          const stored = getStoredSuggestions();
+          const target = stored.find((x) => x.title === s.title && x.url === s.url);
+          if (!target) return;
+          target.thumbUrl = img.replace(/&amp;/g, "&");
+          saveStoredSuggestions(stored);
+          renderSuggestions();
+        })
+        .catch(() => {});
+    });
+}
+
 async function loadSuggestions() {
-  const url = getScriptUrl();
-  if (!url) {
-    suggestStatusEl.textContent = "Bitte zuerst in den Einstellungen die Apps-Script-URL hinterlegen.";
+  if (!isCloudConfigured()) {
+    suggestStatusEl.textContent = "Für Vorschläge muss zuerst Firebase eingerichtet sein (siehe README).";
+    suggestStatusEl.classList.add("error");
     return;
   }
-  const wish = suggestWishInput.value.trim();
+  const wish = suggestWishInput.value.trim().slice(0, 300);
   const shown = getShownSuggestionTitles();
-  const params = new URLSearchParams({
-    action: "suggestions",
-    count: "6",
-    wish,
-    exclude: shown.slice(-30).join("|"),
-  });
+  const count = 6;
 
   suggestBtn.disabled = true;
   suggestBtn.textContent = "Gemini denkt nach…";
@@ -1263,35 +1714,54 @@ async function loadSuggestions() {
     "Gemini sucht passende Rezepte auf Cookidoo und im Netz – das dauert meist 20–60 Sekunden.";
   suggestStatusEl.classList.remove("error");
   try {
-    const res = await fetch(`${url}?${params.toString()}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.error === "no_key") {
-      suggestStatusEl.textContent =
-        "Gemini ist noch nicht eingerichtet: Im Apps Script fehlt der GEMINI_API_KEY (Anleitung in der README).";
-      suggestStatusEl.classList.add("error");
-      return;
+    const cloud = await startFirebase();
+    if (!cloud) throw new Error("Keine Verbindung zu Firebase (offline?)");
+    const recipes = getRecipes();
+    const prompt = buildSuggestionPrompt(recipes, count, wish, shown.slice(-30));
+    let customModel = "";
+    try {
+      customModel = localStorage.getItem("geminiModel") || "";
+    } catch (err) {
+      customModel = "";
     }
-    if (data.error || !Array.isArray(data.suggestions)) {
-      if (!data.error && !data.suggestions) {
-        // Altes Backend ohne Vorschlags-Funktion liefert einfach die Rezeptliste zurück.
-        suggestStatusEl.textContent =
-          "Das Apps Script ist noch auf dem alten Stand – bitte Code.gs aktualisieren und neu bereitstellen (siehe README).";
-      } else {
-        suggestStatusEl.textContent = `Das hat nicht geklappt: ${data.message || data.error}`;
+    const models = customModel ? [customModel] : GEMINI_DEFAULT_MODELS;
+
+    let text = "";
+    let lastErr = null;
+    for (const name of models) {
+      try {
+        const model = await getGeminiModel(cloud, name);
+        const result = await model.generateContent(prompt);
+        text = result.response.text();
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        // Nur wenn das Modell nicht (mehr) verfuegbar ist, das naechste probieren.
+        if (/not found|404|is not supported|unknown model|models\//i.test(String(err && err.message))) continue;
+        break;
       }
+    }
+    if (lastErr) throw lastErr;
+
+    const known = new Set(recipes.map((r) => normalizeTitle(r.title)));
+    const suggestions = parseSuggestions(text)
+      .filter((s) => s.title && !known.has(normalizeTitle(s.title)))
+      .slice(0, count);
+    if (!suggestions.length) {
+      suggestStatusEl.textContent = "Gemini hat keine verwertbaren Vorschläge geliefert – bitte noch einmal versuchen.";
       suggestStatusEl.classList.add("error");
       return;
     }
-    saveStoredSuggestions(data.suggestions);
-    const newShown = [...shown, ...data.suggestions.map((s) => s.title)].slice(-60);
+    saveStoredSuggestions(suggestions);
+    const newShown = [...shown, ...suggestions.map((s) => s.title)].slice(-60);
     localStorage.setItem(STORAGE_SUGGESTIONS_SHOWN, JSON.stringify(newShown));
     renderSuggestions();
-    suggestStatusEl.textContent = data.suggestions.length
-      ? `${data.suggestions.length} neue Vorschläge – noch mal tippen für weitere Ideen.`
-      : "Keine Vorschläge gefunden – vielleicht mit einem anderen Wunsch probieren?";
+    enrichSuggestionThumbs(suggestions);
+    suggestStatusEl.textContent = `${suggestions.length} neue Vorschläge – noch mal tippen für weitere Ideen.`;
   } catch (err) {
-    suggestStatusEl.textContent = "Vorschläge konnten nicht geladen werden (offline?). Bitte später noch mal probieren.";
+    console.error("Vorschläge fehlgeschlagen", err);
+    suggestStatusEl.textContent = geminiErrorText(err);
     suggestStatusEl.classList.add("error");
   } finally {
     suggestBtn.disabled = false;
@@ -1307,7 +1777,13 @@ suggestForm.addEventListener("submit", (e) => {
 // --- Settings ---
 
 settingsBtn.addEventListener("click", () => {
-  scriptUrlInput.value = getScriptUrl();
+  const user = currentUser();
+  cloudStatusEl.textContent = !isCloudConfigured()
+    ? "Firebase ist noch nicht eingerichtet – Rezepte und Wochenplan liegen nur auf diesem Gerät."
+    : user
+      ? `Angemeldet als ${user.email || user.displayName || "Google-Konto"}${accessDenied ? " (noch nicht freigeschaltet)" : " ✓"}`
+      : "Nicht angemeldet – oben auf „Mit Google anmelden“ tippen.";
+  signOutBtn.classList.toggle("hidden", !user);
   googleApiKeyInput.value = getGoogleApiKey();
   googleCseIdInput.value = getGoogleCseId();
   themeSelect.value = localStorage.getItem(STORAGE_THEME) || "system";
@@ -1317,14 +1793,12 @@ settingsBtn.addEventListener("click", () => {
 closeSettingsBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
 
 saveSettingsBtn.addEventListener("click", () => {
-  localStorage.setItem(STORAGE_SCRIPT_URL, scriptUrlInput.value.trim());
   localStorage.setItem(STORAGE_GOOGLE_API_KEY, googleApiKeyInput.value.trim());
   localStorage.setItem(STORAGE_GOOGLE_CSE_ID, googleCseIdInput.value.trim());
   localStorage.setItem(STORAGE_THEME, themeSelect.value);
   applyTheme();
   updateSyncStatus();
   settingsModal.classList.add("hidden");
-  if (getScriptUrl()) pullFromSheet(false);
 });
 
 // --- Init ---
@@ -1334,7 +1808,7 @@ renderVersionInfo();
 renderPool();
 renderWeek();
 renderSuggestions();
-if (getScriptUrl()) pullFromSheet(false);
+connectCloud();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});

@@ -709,3 +709,7 @@ input:focus, textarea:focus, select:focus {
   .tabs { order: 3; flex-basis: 100%; }
   .tab-btn { padding: 7px 12px; }
 }
+.field-label { font-weight: 600; margin: 12px 0 0; }
+.auth-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 16px 0; padding: 10px 14px; border-radius: 12px; background: var(--card, #fff); border: 1px solid var(--accent, #e07a2f); }
+.auth-banner.hidden { display: none; }
+.auth-banner p { margin: 0; flex: 1 1 220px; font-size: 0.9rem; }
