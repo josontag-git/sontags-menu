@@ -6,14 +6,16 @@ const STORAGE_THEME = "themeMode";
 const STORAGE_LABEL_FILTER = "activeLabelFilters";
 const STORAGE_GOOGLE_API_KEY = "googleApiKey";
 const STORAGE_GOOGLE_CSE_ID = "googleCseId";
+const STORAGE_SUGGESTIONS = "lastSuggestions";
+const STORAGE_SUGGESTIONS_SHOWN = "shownSuggestionTitles";
 
 // Standard-Verbindung zum gemeinsamen Familien-Sheet. In den Einstellungen ueberschreibbar.
 const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcjCF7uwjXXsK7DJH_QvxpaGGoU3RT0MtnHQumsFFIkwJtVXr0H1WTk/exec";
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "1.4.1";
-const APP_RELEASED_AT = "2026-11-17T19:05:00+01:00";
+const APP_VERSION = "1.5.0";
+const APP_RELEASED_AT = "2026-12-03T21:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -801,6 +803,7 @@ function mergeRemote(data) {
 
   renderPool();
   renderWeek();
+  renderSuggestions();
 }
 
 // Wartet, bis ein gerade gefundener neuer Service Worker aktiv ist, damit der
@@ -1087,6 +1090,220 @@ autoThumbBtn.addEventListener("click", async () => {
   }
 });
 
+// --- Vorschläge (Gemini über das Apps-Script-Backend) ---
+//
+// Der Gemini-API-Key liegt ausschließlich in den Skripteigenschaften von Apps Script,
+// die App ruft nur die Web-App-URL mit ?action=suggestions auf.
+
+const suggestForm = document.getElementById("suggestForm");
+const suggestWishInput = document.getElementById("suggestWish");
+const suggestBtn = document.getElementById("suggestBtn");
+const suggestStatusEl = document.getElementById("suggestStatus");
+const suggestListEl = document.getElementById("suggestList");
+
+function getStoredSuggestions() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_SUGGESTIONS) || "[]");
+  } catch {
+    return [];
+  }
+}
+function saveStoredSuggestions(list) {
+  localStorage.setItem(STORAGE_SUGGESTIONS, JSON.stringify(list));
+}
+function getShownSuggestionTitles() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_SUGGESTIONS_SHOWN) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function isSuggestionInPool(s) {
+  const key = s.title.trim().toLowerCase();
+  return getRecipes().some(
+    (r) => r.title.trim().toLowerCase() === key || (s.url && !s.isSearchLink && r.sourceUrl === s.url)
+  );
+}
+
+function adoptSuggestion(s) {
+  if (isSuggestionInPool(s)) return;
+  const recipe = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    title: s.title,
+    isOwn: false,
+    sourceUrl: s.url,
+    ingredients: "",
+    instructions: "",
+    thumbUrl: s.thumbUrl || "",
+    labels: parseLabelsInput((s.labels || []).join(",")),
+    note: s.description || "",
+    synced: false,
+  };
+  const recipes = getRecipes();
+  recipes.push(recipe);
+  saveRecipes(recipes);
+  renderPool();
+  renderWeek();
+  renderSuggestions();
+  syncRecipe(recipe);
+}
+
+function createSuggestionCard(s) {
+  const card = document.createElement("article");
+  card.className = "suggest-card";
+
+  if (s.thumbUrl) {
+    const img = document.createElement("img");
+    img.className = "suggest-thumb";
+    img.src = s.thumbUrl;
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.addEventListener("error", () => img.replaceWith(createSuggestPlaceholder()));
+    card.appendChild(img);
+  } else {
+    card.appendChild(createSuggestPlaceholder());
+  }
+
+  const body = document.createElement("div");
+  body.className = "suggest-body";
+
+  const badge = document.createElement("span");
+  badge.className = `suggest-source ${s.source === "cookidoo" ? "cookidoo" : "web"}`;
+  badge.textContent = s.source === "cookidoo" ? "Cookidoo" : hostnameFromUrl(s.url);
+  if (s.isSearchLink) badge.textContent = s.source === "cookidoo" ? "Cookidoo-Suche" : "Websuche";
+
+  const title = document.createElement("h3");
+  title.className = "suggest-title";
+  title.textContent = s.title;
+
+  body.append(badge, title);
+
+  if (s.description) {
+    const desc = document.createElement("p");
+    desc.className = "suggest-desc";
+    desc.textContent = s.description;
+    body.appendChild(desc);
+  }
+  if (s.reason) {
+    const reason = document.createElement("p");
+    reason.className = "suggest-reason";
+    reason.textContent = `💡 ${s.reason}`;
+    body.appendChild(reason);
+  }
+  if (s.labels && s.labels.length) {
+    const labelsEl = document.createElement("div");
+    labelsEl.className = "recipe-labels";
+    s.labels.forEach((l) => {
+      const b = document.createElement("span");
+      b.className = "recipe-label-badge";
+      b.textContent = l;
+      labelsEl.appendChild(b);
+    });
+    body.appendChild(labelsEl);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "suggest-actions";
+  const open = document.createElement("a");
+  open.className = "btn";
+  open.href = s.url;
+  open.target = "_blank";
+  open.rel = "noopener noreferrer";
+  open.textContent = s.isSearchLink ? "Suchen ↗" : "Ansehen ↗";
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "btn primary";
+  if (isSuggestionInPool(s)) {
+    add.textContent = "✓ Im Pool";
+    add.disabled = true;
+  } else {
+    add.textContent = "+ Zu Rezepten";
+    add.addEventListener("click", () => adoptSuggestion(s));
+  }
+  actions.append(open, add);
+  body.appendChild(actions);
+
+  card.appendChild(body);
+  return card;
+}
+
+function createSuggestPlaceholder() {
+  const div = document.createElement("div");
+  div.className = "suggest-thumb suggest-thumb-placeholder";
+  div.textContent = "🍲";
+  return div;
+}
+
+function renderSuggestions() {
+  const list = getStoredSuggestions();
+  suggestListEl.innerHTML = "";
+  list.forEach((s) => suggestListEl.appendChild(createSuggestionCard(s)));
+}
+
+async function loadSuggestions() {
+  const url = getScriptUrl();
+  if (!url) {
+    suggestStatusEl.textContent = "Bitte zuerst in den Einstellungen die Apps-Script-URL hinterlegen.";
+    return;
+  }
+  const wish = suggestWishInput.value.trim();
+  const shown = getShownSuggestionTitles();
+  const params = new URLSearchParams({
+    action: "suggestions",
+    count: "6",
+    wish,
+    exclude: shown.slice(-30).join("|"),
+  });
+
+  suggestBtn.disabled = true;
+  suggestBtn.textContent = "Gemini denkt nach…";
+  suggestStatusEl.textContent =
+    "Gemini sucht passende Rezepte auf Cookidoo und im Netz – das dauert meist 20–60 Sekunden.";
+  suggestStatusEl.classList.remove("error");
+  try {
+    const res = await fetch(`${url}?${params.toString()}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    if (data.error === "no_key") {
+      suggestStatusEl.textContent =
+        "Gemini ist noch nicht eingerichtet: Im Apps Script fehlt der GEMINI_API_KEY (Anleitung in der README).";
+      suggestStatusEl.classList.add("error");
+      return;
+    }
+    if (data.error || !Array.isArray(data.suggestions)) {
+      if (!data.error && !data.suggestions) {
+        // Altes Backend ohne Vorschlags-Funktion liefert einfach die Rezeptliste zurück.
+        suggestStatusEl.textContent =
+          "Das Apps Script ist noch auf dem alten Stand – bitte Code.gs aktualisieren und neu bereitstellen (siehe README).";
+      } else {
+        suggestStatusEl.textContent = `Das hat nicht geklappt: ${data.message || data.error}`;
+      }
+      suggestStatusEl.classList.add("error");
+      return;
+    }
+    saveStoredSuggestions(data.suggestions);
+    const newShown = [...shown, ...data.suggestions.map((s) => s.title)].slice(-60);
+    localStorage.setItem(STORAGE_SUGGESTIONS_SHOWN, JSON.stringify(newShown));
+    renderSuggestions();
+    suggestStatusEl.textContent = data.suggestions.length
+      ? `${data.suggestions.length} neue Vorschläge – noch mal tippen für weitere Ideen.`
+      : "Keine Vorschläge gefunden – vielleicht mit einem anderen Wunsch probieren?";
+  } catch (err) {
+    suggestStatusEl.textContent = "Vorschläge konnten nicht geladen werden (offline?). Bitte später noch mal probieren.";
+    suggestStatusEl.classList.add("error");
+  } finally {
+    suggestBtn.disabled = false;
+    suggestBtn.textContent = "✨ Vorschläge holen";
+  }
+}
+
+suggestForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  loadSuggestions();
+});
+
 // --- Settings ---
 
 settingsBtn.addEventListener("click", () => {
@@ -1116,6 +1333,7 @@ applyTheme();
 renderVersionInfo();
 renderPool();
 renderWeek();
+renderSuggestions();
 if (getScriptUrl()) pullFromSheet(false);
 
 if ("serviceWorker" in navigator) {

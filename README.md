@@ -19,6 +19,7 @@ Progressive Web App zur gemeinsamen Essensplanung für die Familie. Rezepte-Pool
 - **Wochenplan**: Rezepte aus dem Pool per Drag & Drop am Griff-Symbol (⠿, Maus oder Touch) auf einen Wochentag ziehen, zwischen Tagen verschieben oder per ✕ wieder entfernen. Über die Pfeile lässt sich zwischen den Kalenderwochen navigieren.
 - **Speichern**: Änderungen werden laufend automatisch synchronisiert; "Woche speichern" stößt zusätzlich eine sofortige Synchronisierung aller noch offenen Änderungen an.
 - **Update-Button ⟳**: Lädt nicht nur die Rezept-/Wochenplandaten aus dem Sheet neu, sondern stößt auch einen Update-Check des Service Workers an und lädt die Seite danach neu – damit ist sichergestellt, dass immer die zuletzt veröffentlichte Version der App läuft, auch wenn vorher eine ältere Version im Cache lag. Die App-Shell (HTML/CSS/JS) wird generell per "Network-first" geladen, ein normales Neuladen der Seite reicht bei bestehender Internetverbindung also bereits aus, um aktuell zu bleiben.
+- **Vorschläge**: Der Reiter "Vorschläge" holt per Google Gemini neue Rezeptideen von Cookidoo und anderen Rezeptseiten, passend zu den Rezepten, die schon im Pool sind. Optional lässt sich ein Wunsch angeben (z. B. "etwas mit Kürbis"). Jeder Vorschlag lässt sich ansehen oder mit einem Tipp in den Rezepte-Pool übernehmen. Einrichtung siehe unten.
 - **Versionsanzeige**: Im Footer steht die aktuelle Release-Version sowie Datum/Uhrzeit der Veröffentlichung.
 
 ## Google Sheet einrichten (einmalig)
@@ -57,6 +58,22 @@ Ohne diese Einrichtung funktioniert die App weiterhin – "Automatisch versuchen
 6. In der App unter ⚙ Einstellungen den API-Key und die cx-ID eintragen und speichern.
 
 Der kostenlose Kontingentrahmen liegt bei 100 Suchanfragen pro Tag – für eine Familie im normalen Gebrauch üblicherweise ausreichend. Genau wie die Apps-Script-URL landet auch dieser API-Key sichtbar im Browser-Speicher des jeweiligen Geräts (nicht im Repo-Code) – dank der Domain-Einschränkung in Schritt 3 ist er außerhalb der eigenen App aber nicht nutzbar.
+
+## Vorschläge mit Gemini einrichten (einmalig)
+
+Die Vorschläge laufen über das Apps Script – der Gemini-API-Schlüssel liegt nur dort und ist nie in der App oder im Repo sichtbar.
+
+1. Auf [Google AI Studio → API-Schlüssel](https://aistudio.google.com/apikey) mit dem Google-Konto anmelden und **API-Schlüssel erstellen** (kostenloses Kontingent reicht für eine Familie). Schlüssel kopieren.
+2. Im Google Sheet **Erweiterungen → Apps Script** öffnen.
+3. Links auf das **Zahnrad (Projekteinstellungen)** → ganz unten **Skripteigenschaften → Skripteigenschaft hinzufügen**:
+   - Eigenschaft: `GEMINI_API_KEY`
+   - Wert: der kopierte Schlüssel
+   - **Skripteigenschaften speichern**.
+4. Links zurück zum **Editor** (`<>`), den kompletten Inhalt von [`apps-script/Code.gs`](apps-script/Code.gs) einfügen (alten Code ersetzen) und speichern.
+5. Oben in der Funktionsauswahl **`testGemini`** wählen → **Ausführen**. Beim ersten Mal fragt Google nach einer neuen Berechtigung ("Verbindung zu einem externen Dienst herstellen") – erlauben. Im Ausführungsprotokoll erscheinen dann zwei Beispiel-Vorschläge.
+6. **Bereitstellen → Bereitstellungen verwalten → Stift → Version: Neue Version → Bereitstellen.** (Die URL bleibt gleich.)
+
+Standardmäßig wird `gemini-3.8-flash` mit Google-Suche verwendet (Fallback auf ältere Flash-Modelle). Über eine weitere Skripteigenschaft `GEMINI_MODEL` lässt sich ein anderes Modell festlegen. Links, die Gemini liefert, prüft das Script; existiert eine Seite nicht, wird stattdessen ein Such-Link (Cookidoo bzw. Google) angezeigt.
 
 ## Design
 

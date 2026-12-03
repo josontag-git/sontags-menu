@@ -32,6 +32,8 @@ Statische PWA (kein Build-Schritt, reines HTML/CSS/vanilla JS) zur gemeinsamen E
 
 6. **Repo-Name vs. App-Name:** Die GitHub-Pages-URL lautet weiterhin `.../sontags-menu/`, obwohl die App "We're Hungry!" heißt – ein Rename würde alle bereits auf Home-Bildschirmen gespeicherten Verknüpfungen der Familie brechen. Bewusst so gelassen, bis der Nutzer explizit einen Wechsel wünscht.
 
+7. **Gemini-Vorschläge laufen serverseitig.** `getSuggestions()` in `Code.gs` (aufgerufen per `GET ?action=suggestions&wish=…&exclude=…`) liest die Rezepte, fragt Gemini mit `google_search`-Grounding und prüft die gelieferten URLs per `UrlFetchApp.fetchAll` (inkl. `og:image`). Der Key steht nur in den Skripteigenschaften (`GEMINI_API_KEY`), niemals im Frontend. Kein JSON-Schema-Modus, weil der sich nicht bei allen Modellen mit Search-Grounding kombinieren lässt – das JSON wird aus dem Text geparst.
+
 ## Versionierung / Release-Prozess
 
 Bei jeder inhaltlichen Änderung an `app.js`, `index.html` oder `style.css`:

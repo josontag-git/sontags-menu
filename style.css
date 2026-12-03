@@ -640,3 +640,72 @@ input:focus, textarea:focus, select:focus {
   .day-slot { flex-direction: column; align-items: stretch; min-height: 140px; }
   .day-content { flex-direction: column; align-items: stretch; }
 }
+
+/* Vorschläge */
+
+.suggest-intro { color: var(--muted); font-size: 0.9rem; margin: 4px 0 14px; text-align: center; }
+.suggest-form { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.suggest-form label { margin-bottom: 6px; }
+.field-hint-inline { font-weight: 400; color: var(--muted); }
+.suggest-status { font-size: 0.82rem; color: var(--muted); text-align: center; min-height: 1em; }
+.suggest-status.error { color: var(--danger); }
+.btn:disabled { opacity: 0.6; cursor: default; }
+
+.suggest-list { display: grid; gap: 14px; }
+
+.suggest-card {
+  display: flex;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+}
+
+.suggest-thumb {
+  width: 96px;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: var(--accent-soft);
+}
+.suggest-thumb-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+}
+
+.suggest-body { padding: 10px 12px; min-width: 0; flex: 1; }
+.suggest-source {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--input-bg);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.suggest-source.cookidoo { background: #e9f6e3; color: #2f7d32; border-color: #bfe3b4; }
+[data-theme="dark"] .suggest-source.cookidoo,
+[data-theme="neon"] .suggest-source.cookidoo { background: #1c3320; color: #8fdc92; border-color: #2c5a31; }
+
+.suggest-title { font-size: 0.98rem; margin: 6px 0 4px; line-height: 1.25; }
+.suggest-desc { font-size: 0.82rem; margin: 0 0 4px; }
+.suggest-reason { font-size: 0.78rem; color: var(--muted); margin: 0 0 4px; font-style: italic; }
+.suggest-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.suggest-actions .btn { flex: 1; text-align: center; text-decoration: none; padding: 8px 10px; font-size: 0.82rem; white-space: nowrap; }
+
+@media (max-width: 380px) {
+  .suggest-card { flex-direction: column; }
+  .suggest-thumb { width: 100%; aspect-ratio: 16 / 9; }
+}
+
+@media (max-width: 560px) {
+  .app-header { flex-wrap: wrap; row-gap: 8px; }
+  .brand { flex: 1; }
+  .tabs { order: 3; flex-basis: 100%; }
+  .tab-btn { padding: 7px 12px; }
+}
