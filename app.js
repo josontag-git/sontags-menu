@@ -19,8 +19,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.3.1";
-const APP_RELEASED_AT = "2026-12-04T20:00:00+01:00";
+const APP_VERSION = "2.3.2";
+const APP_RELEASED_AT = "2026-12-04T21:05:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -2025,7 +2025,7 @@ function renderSuggestions() {
 //
 // Der Gemini-Schluessel liegt nur in Firebase (AI Logic verwaltet ihn), nie in der App oder im Repo.
 // Optional laesst sich ein Modell per localStorage "geminiModel" erzwingen.
-const GEMINI_DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-flash"];
+const GEMINI_DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
 let aiModule = null;
 
 async function getGeminiModel(cloud, modelName) {

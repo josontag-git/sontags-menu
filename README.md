@@ -55,7 +55,9 @@ Die Firebase-Konfiguration ist öffentlich im Repo sichtbar, das ist bei Firebas
 
 ## Vorschläge mit Gemini
 
-Die Vorschläge nutzen Firebase AI Logic (Schritt 5 oben) mit Google-Suche. Standardmäßig wird `gemini-3.8-flash` verwendet (Fallback auf ältere Flash-Modelle); auf einem Gerät lässt sich ein anderes Modell per `localStorage.setItem("geminiModel", "…")` erzwingen. Vorschaubilder der vorgeschlagenen Rezepte werden im Hintergrund über den `og:image`-Fallback geholt. Findet Gemini keine exakte Rezept-URL, zeigt die App einen Such-Link (Cookidoo bzw. Google).
+Die Vorschläge nutzen Firebase AI Logic (Schritt 5 oben) mit Google-Suche. Standardmäßig wird `gemini-3.8-flash` verwendet (Fallback auf `gemini-3.6-flash` und `gemini-3.5-flash-lite`); auf einem Gerät lässt sich ein anderes Modell per `localStorage.setItem("geminiModel", "…")` erzwingen. Vorschaubilder der vorgeschlagenen Rezepte werden im Hintergrund über den `og:image`-Fallback geholt. Findet Gemini keine exakte Rezept-URL, zeigt die App einen Such-Link (Cookidoo bzw. Google).
+
+**Gemini-Guthaben:** Weil das Firebase-Projekt ein Rechnungskonto hat (Blaze), rechnet Google die Gemini Developer API im Prepay-Modell ab: Ohne Guthaben antwortet Gemini mit „prepayment credits are depleted“ und die App meldet „Gemini-Guthaben aufgebraucht“. Aufladen in [Google AI Studio → Billing](https://aistudio.google.com/billing) → **Buy credits** (ab 5 $); dort lässt sich auch eine automatische Aufladung mit Monatslimit einstellen.
 
 **Gemini-Guthaben:** Weil das Firebase-Projekt ein Rechnungskonto hat (Blaze), rechnet Google die Gemini Developer API im Prepay-Modell ab: Ohne Guthaben antwortet Gemini mit „prepayment credits are depleted“ und die App meldet „Gemini-Guthaben aufgebraucht“. Aufladen in [Google AI Studio → Billing](https://aistudio.google.com/billing) → **Buy credits** (ab 5 $); dort lässt sich auch eine automatische Aufladung mit Monatslimit einstellen.
 
