@@ -18,8 +18,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.0.0";
-const APP_RELEASED_AT = "2026-12-03T22:30:00+01:00";
+const APP_VERSION = "2.1.0";
+const APP_RELEASED_AT = "2026-12-04T11:45:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -95,6 +95,19 @@ const signOutBtn = document.getElementById("signOutBtn");
 const authBannerEl = document.getElementById("authBanner");
 const authTextEl = document.getElementById("authText");
 const signInBtn = document.getElementById("signInBtn");
+const adminBtn = document.getElementById("adminBtn");
+const adminModal = document.getElementById("adminModal");
+const adminListEl = document.getElementById("adminList");
+const adminAddForm = document.getElementById("adminAddForm");
+const adminEmailInput = document.getElementById("adminEmail");
+const adminStatusEl = document.getElementById("adminStatus");
+const adminInviteEl = document.getElementById("adminInvite");
+const adminInviteEmailEl = document.getElementById("adminInviteEmail");
+const adminInviteTextEl = document.getElementById("adminInviteText");
+const adminInviteMailEl = document.getElementById("adminInviteMail");
+const adminInviteCopyBtn = document.getElementById("adminInviteCopy");
+const adminInviteShareBtn = document.getElementById("adminInviteShare");
+const closeAdminBtn = document.getElementById("closeAdminBtn");
 const googleApiKeyInput = document.getElementById("googleApiKey");
 const googleCseIdInput = document.getElementById("googleCseId");
 const themeSelect = document.getElementById("themeSelect");
@@ -1050,6 +1063,9 @@ async function signOutCloud() {
 function stopCloudSync() {
   cloudUnsubs.forEach((unsub) => unsub());
   cloudUnsubs = [];
+  accessConfig = { emails: [], admins: [] };
+  knownUsers = [];
+  adminBtn.classList.add("hidden");
   cloudListening = false;
   recipesFromServer = false;
   weekplansFromServer = false;
@@ -1100,8 +1116,14 @@ async function startCloudSync(cloud) {
         mergeRemoteWeekplans(weekplansFromSnapshot(snap));
       },
       onListenError("Wochenplan-Listener")
+    ),
+    fs.onSnapshot(
+      fs.doc(db, "config", "access"),
+      (snap) => onAccessConfig(snap.exists() ? snap.data() : {}),
+      onListenError("Freigabeliste-Listener")
     )
   );
+  recordMyProfile(cloud);
   syncAllPending();
 }
 
@@ -1136,6 +1158,265 @@ signInBtn.addEventListener("click", () => signInWithGoogle());
 signOutBtn.addEventListener("click", async () => {
   await signOutCloud();
   settingsModal.classList.add("hidden");
+});
+
+// --- Admin-Bereich: Benutzerverwaltung ---
+//
+// Freigabeliste und Admins stehen im Firestore-Dokument config/access:
+//   { emails: ["a@gmail.com", ...], admins: ["a@gmail.com"] }   (alles kleingeschrieben)
+// Nur Admins duerfen es aendern (siehe firestore.rules). Beim Anmelden legt jedes Geraet
+// unter users/{uid} ein kleines Profil an (Name, E-Mail, zuletzt aktiv) fuer die Uebersicht.
+
+const APP_URL = "https://josontag-git.github.io/sontags-menu/";
+let accessConfig = { emails: [], admins: [] };
+let knownUsers = [];
+let usersUnsub = null;
+
+function myEmail() {
+  const user = currentUser();
+  return user && user.email ? user.email.toLowerCase() : "";
+}
+
+function isAdmin() {
+  return !!myEmail() && !accessDenied && accessConfig.admins.includes(myEmail());
+}
+
+function normalizeEmail(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function isValidEmail(value) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function onAccessConfig(data) {
+  accessConfig = {
+    emails: Array.isArray(data && data.emails) ? data.emails.map(normalizeEmail).filter(Boolean) : [],
+    admins: Array.isArray(data && data.admins) ? data.admins.map(normalizeEmail).filter(Boolean) : [],
+  };
+  if (accessConfig.emails.length && myEmail() && !accessConfig.emails.includes(myEmail())) {
+    // Wurde gerade von einem Admin entfernt.
+    handleAccessDenied();
+    return;
+  }
+  adminBtn.classList.toggle("hidden", !isAdmin());
+  if (isAdmin() && !usersUnsub && fb) watchKnownUsers(fb);
+  renderAdmin();
+}
+
+function watchKnownUsers(cloud) {
+  const { fs, db } = cloud;
+  usersUnsub = fs.onSnapshot(
+    fs.collection(db, "users"),
+    (snap) => {
+      knownUsers = snap.docs.map((d) => d.data());
+      renderAdmin();
+    },
+    (err) => console.error("Benutzer-Listener", err)
+  );
+  cloudUnsubs.push(() => {
+    if (usersUnsub) usersUnsub();
+    usersUnsub = null;
+  });
+}
+
+async function recordMyProfile(cloud) {
+  const user = currentUser();
+  if (!user) return;
+  const { fs, db } = cloud;
+  try {
+    await fs.setDoc(
+      fs.doc(db, "users", user.uid),
+      {
+        email: myEmail(),
+        name: String(user.displayName || "").slice(0, 100),
+        lastSeen: fs.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.error("Profil speichern fehlgeschlagen", err);
+  }
+}
+
+async function saveAccessConfig(next) {
+  const cloud = await getSignedInCloud();
+  if (!cloud) throw new Error("Nicht verbunden");
+  const { fs, db } = cloud;
+  await fs.setDoc(fs.doc(db, "config", "access"), {
+    emails: next.emails,
+    admins: next.admins,
+    updatedAt: fs.serverTimestamp(),
+    updatedBy: myEmail(),
+  });
+}
+
+function formatLastSeen(ts) {
+  if (!ts || typeof ts.toDate !== "function") return "noch nie angemeldet";
+  const d = ts.toDate();
+  return `zuletzt aktiv ${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())} Uhr`;
+}
+
+function inviteText(email) {
+  return (
+    `Hallo!\n\nDu kannst jetzt unseren Familien-Essensplaner „We're Hungry!“ mitbenutzen:\n${APP_URL}\n\n` +
+    `So geht's:\n1. Link öffnen (auf dem iPhone in Safari).\n` +
+    `2. Oben auf „Mit Google anmelden“ tippen und das Google-Konto ${email} wählen.\n` +
+    `3. Tipp: Über Teilen → „Zum Home-Bildschirm“ wird daraus eine App.\n\nBis gleich beim Essen planen!`
+  );
+}
+
+function showInvite(email) {
+  adminInviteEl.classList.remove("hidden");
+  adminInviteEmailEl.textContent = email;
+  adminInviteTextEl.value = inviteText(email);
+  adminInviteMailEl.href =
+    `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent("Einladung zu We're Hungry!")}` +
+    `&body=${encodeURIComponent(inviteText(email))}`;
+  adminInviteShareBtn.classList.toggle("hidden", !navigator.share);
+}
+
+function setAdminStatus(text, isError) {
+  adminStatusEl.textContent = text;
+  adminStatusEl.classList.toggle("error", !!isError);
+}
+
+function renderAdmin() {
+  if (!adminListEl) return;
+  adminListEl.innerHTML = "";
+  const me = myEmail();
+  const byEmail = new Map(knownUsers.map((u) => [normalizeEmail(u.email), u]));
+  accessConfig.emails
+    .slice()
+    .sort((a, b) => a.localeCompare(b))
+    .forEach((email) => {
+      const profile = byEmail.get(email);
+      const li = document.createElement("li");
+      li.className = "admin-user";
+
+      const info = document.createElement("div");
+      info.className = "admin-user-info";
+      const name = document.createElement("strong");
+      name.textContent = profile && profile.name ? profile.name : email;
+      const meta = document.createElement("span");
+      meta.className = "field-hint";
+      meta.textContent = `${profile && profile.name ? email + " · " : ""}${formatLastSeen(profile && profile.lastSeen)}`;
+      info.append(name, meta);
+
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+
+      const adminLabel = document.createElement("label");
+      adminLabel.className = "admin-toggle";
+      const adminCheck = document.createElement("input");
+      adminCheck.type = "checkbox";
+      adminCheck.checked = accessConfig.admins.includes(email);
+      adminCheck.disabled = email === me; // eigene Admin-Rechte nicht versehentlich entziehen
+      adminCheck.addEventListener("change", () => toggleAdmin(email, adminCheck.checked));
+      adminLabel.append(adminCheck, document.createTextNode(" Admin"));
+      actions.appendChild(adminLabel);
+
+      if (email !== me) {
+        const inviteBtn = document.createElement("button");
+        inviteBtn.type = "button";
+        inviteBtn.className = "btn btn-small";
+        inviteBtn.textContent = "Einladen";
+        inviteBtn.addEventListener("click", () => showInvite(email));
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn btn-small danger";
+        removeBtn.textContent = "Entfernen";
+        removeBtn.addEventListener("click", () => removeUser(email));
+        actions.append(inviteBtn, removeBtn);
+      } else {
+        const you = document.createElement("span");
+        you.className = "field-hint";
+        you.textContent = "(du)";
+        actions.appendChild(you);
+      }
+
+      li.append(info, actions);
+      adminListEl.appendChild(li);
+    });
+}
+
+async function addUser(rawEmail) {
+  const email = normalizeEmail(rawEmail);
+  if (!isValidEmail(email)) {
+    setAdminStatus("Bitte eine gültige E-Mail-Adresse eingeben.", true);
+    return;
+  }
+  if (accessConfig.emails.includes(email)) {
+    setAdminStatus(`${email} ist schon freigeschaltet.`, false);
+    showInvite(email);
+    return;
+  }
+  try {
+    await saveAccessConfig({ emails: [...accessConfig.emails, email], admins: accessConfig.admins });
+    adminEmailInput.value = "";
+    setAdminStatus(`${email} ist freigeschaltet – jetzt nur noch die Einladung verschicken.`, false);
+    showInvite(email);
+  } catch (err) {
+    console.error(err);
+    setAdminStatus("Speichern fehlgeschlagen – bist du online?", true);
+  }
+}
+
+async function removeUser(email) {
+  if (!confirm(`${email} wirklich entfernen? Die Person kann danach keine Rezepte mehr sehen oder ändern.`)) return;
+  try {
+    await saveAccessConfig({
+      emails: accessConfig.emails.filter((e) => e !== email),
+      admins: accessConfig.admins.filter((e) => e !== email),
+    });
+    setAdminStatus(`${email} wurde entfernt.`, false);
+  } catch (err) {
+    console.error(err);
+    setAdminStatus("Entfernen fehlgeschlagen – bist du online?", true);
+  }
+}
+
+async function toggleAdmin(email, makeAdmin) {
+  const admins = makeAdmin
+    ? Array.from(new Set([...accessConfig.admins, email]))
+    : accessConfig.admins.filter((e) => e !== email);
+  try {
+    await saveAccessConfig({ emails: accessConfig.emails, admins });
+    setAdminStatus(makeAdmin ? `${email} ist jetzt Admin.` : `${email} ist kein Admin mehr.`, false);
+  } catch (err) {
+    console.error(err);
+    setAdminStatus("Speichern fehlgeschlagen – bist du online?", true);
+    renderAdmin();
+  }
+}
+
+adminBtn.addEventListener("click", () => {
+  settingsModal.classList.add("hidden");
+  adminInviteEl.classList.add("hidden");
+  setAdminStatus("", false);
+  renderAdmin();
+  adminModal.classList.remove("hidden");
+});
+closeAdminBtn.addEventListener("click", () => adminModal.classList.add("hidden"));
+adminAddForm.addEventListener("submit", (e) => {
+  e.preventDefault();
+  addUser(adminEmailInput.value);
+});
+adminInviteCopyBtn.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(adminInviteTextEl.value);
+    setAdminStatus("Einladungstext kopiert ✓", false);
+  } catch (err) {
+    adminInviteTextEl.select();
+    setAdminStatus("Bitte den markierten Text kopieren.", false);
+  }
+});
+adminInviteShareBtn.addEventListener("click", async () => {
+  try {
+    await navigator.share({ title: "Einladung zu We're Hungry!", text: adminInviteTextEl.value });
+  } catch (err) {
+    // abgebrochen - nichts zu tun
+  }
 });
 
 // Wartet, bis ein gerade gefundener neuer Service Worker aktiv ist, damit der
