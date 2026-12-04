@@ -3,8 +3,6 @@ const STORAGE_WEEKPLANS = "weekPlans";
 const STORAGE_PENDING_DAYS = "pendingWeekDays";
 const STORAGE_THEME = "themeMode";
 const STORAGE_LABEL_FILTER = "activeLabelFilters";
-const STORAGE_GOOGLE_API_KEY = "googleApiKey";
-const STORAGE_GOOGLE_CSE_ID = "googleCseId";
 const STORAGE_SUGGESTIONS = "lastSuggestions";
 const STORAGE_SUGGESTIONS_SHOWN = "shownSuggestionTitles";
 
@@ -18,8 +16,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.1.0";
-const APP_RELEASED_AT = "2026-12-04T11:45:00+01:00";
+const APP_VERSION = "2.2.0";
+const APP_RELEASED_AT = "2026-12-04T14:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -108,10 +106,8 @@ const adminInviteMailEl = document.getElementById("adminInviteMail");
 const adminInviteCopyBtn = document.getElementById("adminInviteCopy");
 const adminInviteShareBtn = document.getElementById("adminInviteShare");
 const closeAdminBtn = document.getElementById("closeAdminBtn");
-const googleApiKeyInput = document.getElementById("googleApiKey");
-const googleCseIdInput = document.getElementById("googleCseId");
 const themeSelect = document.getElementById("themeSelect");
-const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+const settingsVersionEl = document.getElementById("settingsVersion");
 const closeSettingsBtn = document.getElementById("closeSettingsBtn");
 
 let editingRecipeId = null;
@@ -149,12 +145,6 @@ function markDayPending(weekKey, dayKey) {
 function unmarkDayPending(weekKey, dayKey) {
   const key = `${weekKey}_${dayKey}`;
   savePendingDays(getPendingDays().filter((k) => k !== key));
-}
-function getGoogleApiKey() {
-  return localStorage.getItem(STORAGE_GOOGLE_API_KEY) || "";
-}
-function getGoogleCseId() {
-  return localStorage.getItem(STORAGE_GOOGLE_CSE_ID) || "";
 }
 function getActiveLabelFilters() {
   return JSON.parse(localStorage.getItem(STORAGE_LABEL_FILTER) || "[]");
@@ -1437,6 +1427,7 @@ function waitForNewWorker(reg) {
 
 refreshBtn.addEventListener("click", async () => {
   refreshBtn.disabled = true;
+  refreshBtn.textContent = "⟳ Lade neue Version…";
   flashSyncStatus("Suche nach Updates…");
   try {
     if ("serviceWorker" in navigator) {
@@ -1608,46 +1599,6 @@ deleteRecipeBtn.addEventListener("click", () => {
 
 // --- Bildvorschau / -suche ---
 
-async function searchGoogleImages(query) {
-  const key = getGoogleApiKey();
-  const cx = getGoogleCseId();
-  const url = `https://www.googleapis.com/customsearch/v1?key=${encodeURIComponent(key)}&cx=${encodeURIComponent(cx)}&q=${encodeURIComponent(query)}&searchType=image&num=8&safe=active`;
-  const res = await fetch(url);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data?.error?.message || "Google-Suche fehlgeschlagen");
-  return (data.items || []).map((item) => ({
-    url: item.link,
-    thumbnail: item.image?.thumbnailLink || item.link,
-  }));
-}
-
-function renderThumbSuggestions(results) {
-  thumbSuggestionsEl.innerHTML = "";
-  if (!results.length) {
-    thumbSuggestionsEl.classList.add("hidden");
-    return;
-  }
-  results.forEach((r) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "thumb-suggestion";
-    const img = document.createElement("img");
-    img.src = r.thumbnail;
-    img.alt = "";
-    img.loading = "lazy";
-    img.addEventListener("error", () => btn.remove());
-    btn.appendChild(img);
-    btn.addEventListener("click", () => {
-      rThumbUrlInput.value = r.url;
-      updateThumbPreview();
-      thumbSuggestionsEl.querySelectorAll(".thumb-suggestion").forEach((b) => b.classList.remove("selected"));
-      btn.classList.add("selected");
-    });
-    thumbSuggestionsEl.appendChild(btn);
-  });
-  thumbSuggestionsEl.classList.remove("hidden");
-}
-
 async function tryOgImageScrape(url) {
   const proxied = `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`;
   const res = await fetch(proxied);
@@ -1671,20 +1622,9 @@ autoThumbBtn.addEventListener("click", async () => {
   thumbSuggestionsEl.innerHTML = "";
   thumbSuggestionsEl.classList.add("hidden");
   try {
-    if (getGoogleApiKey() && getGoogleCseId()) {
-      const query = title || hostnameFromUrl(sourceUrl);
-      const results = await searchGoogleImages(query);
-      if (results.length) {
-        renderThumbSuggestions(results);
-        autoThumbStatusEl.textContent = `${results.length} Vorschläge gefunden – zum Übernehmen anklicken.`;
-      } else {
-        autoThumbStatusEl.textContent = "Keine Bilder gefunden – bitte Bild-URL manuell eintragen.";
-      }
-      return;
-    }
     if (!sourceUrl) {
       autoThumbStatusEl.textContent =
-        "Für Bildvorschläge bei eigenen Rezepten bitte die Google-Bildersuche in den Einstellungen einrichten (siehe README), oder Bild-URL manuell eintragen.";
+        "Bei eigenen Rezepten ohne Link bitte die Bild-URL manuell eintragen.";
       return;
     }
     const found = await tryOgImageScrape(sourceUrl);
@@ -1694,7 +1634,7 @@ autoThumbBtn.addEventListener("click", async () => {
       autoThumbStatusEl.textContent = "Vorschaubild gefunden ✓";
     } else {
       autoThumbStatusEl.textContent =
-        "Kein Vorschaubild gefunden – bitte Bild-URL manuell eintragen, oder Google-Bildersuche in den Einstellungen einrichten für mehr Auswahl.";
+        "Kein Vorschaubild gefunden – bitte Bild-URL manuell eintragen.";
     }
   } catch (err) {
     autoThumbStatusEl.textContent = "Automatischer Abruf fehlgeschlagen – bitte Bild-URL manuell eintragen.";
@@ -2065,21 +2005,16 @@ settingsBtn.addEventListener("click", () => {
       ? `Angemeldet als ${user.email || user.displayName || "Google-Konto"}${accessDenied ? " (noch nicht freigeschaltet)" : " ✓"}`
       : "Nicht angemeldet – oben auf „Mit Google anmelden“ tippen.";
   signOutBtn.classList.toggle("hidden", !user);
-  googleApiKeyInput.value = getGoogleApiKey();
-  googleCseIdInput.value = getGoogleCseId();
+  settingsVersionEl.textContent = `Installiert: Version ${APP_VERSION} · ${formatReleaseTimestamp(APP_RELEASED_AT)}`;
   themeSelect.value = localStorage.getItem(STORAGE_THEME) || "system";
   settingsModal.classList.remove("hidden");
 });
 
 closeSettingsBtn.addEventListener("click", () => settingsModal.classList.add("hidden"));
 
-saveSettingsBtn.addEventListener("click", () => {
-  localStorage.setItem(STORAGE_GOOGLE_API_KEY, googleApiKeyInput.value.trim());
-  localStorage.setItem(STORAGE_GOOGLE_CSE_ID, googleCseIdInput.value.trim());
+themeSelect.addEventListener("change", () => {
   localStorage.setItem(STORAGE_THEME, themeSelect.value);
   applyTheme();
-  updateSyncStatus();
-  settingsModal.classList.add("hidden");
 });
 
 // --- Init ---

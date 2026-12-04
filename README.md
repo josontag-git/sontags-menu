@@ -14,11 +14,11 @@ Progressive Web App zur gemeinsamen Essensplanung für die Familie. Rezepte-Pool
 
 - **Rezepte-Pool**: Rezepte mit Titel, Quelle-URL (beliebige Website oder Cookidoo-Link), Bild-URL, Labels und Notiz anlegen, bearbeiten, löschen.
 - **Eigene Rezepte**: Beim Anlegen eines Rezepts schaltet der Regler "Eigenes Rezept" die Quelle-URL-Abfrage aus und blendet stattdessen Felder für Zutaten und Zubereitung ein. Solche Rezepte zeigen in der Pool-/Wochenübersicht statt eines externen Links ein "📖 Eigenes Rezept"-Feld – ein Klick darauf öffnet eine Detailansicht mit Zutaten, Zubereitung, Bild und Notiz direkt in der App.
-- **Bildvorschläge**: "Automatisch versuchen" sucht (wenn in den Einstellungen eine Google-Bildersuche hinterlegt ist) passende Bilder über die Google Custom Search API und zeigt mehrere Vorschläge zur Auswahl an. Ohne eingerichtete Bildersuche wird ersatzweise versucht, das Vorschaubild (`og:image`) der Quell-Website zu holen (über einen öffentlichen CORS-Proxy, nur bei Rezepten mit Quelle-URL). In beiden Fällen lässt sich die Bild-URL zusätzlich jederzeit manuell eintragen – z. B. per Rechtsklick auf ein Bild → "Bildadresse kopieren".
+- **Bildvorschläge**: "Automatisch versuchen" holt das Vorschaubild (`og:image`) der Quell-Website (über einen öffentlichen CORS-Proxy, nur bei Rezepten mit Quelle-URL). Die Bild-URL lässt sich jederzeit auch manuell eintragen – z. B. per Rechtsklick auf ein Bild → "Bildadresse kopieren".
 - **Labels & Filter**: Im Rezeptformular lassen sich beliebige, mit Komma getrennte Labels eintragen (z. B. "vegetarisch, schnell, kinderfreundlich"). Sie erscheinen als Filter-Chips über dem Rezepte-Pool und im Wochenplan – ein Klick blendet alle Rezepte ohne dieses Label aus.
 - **Wochenplan**: Rezepte aus dem Pool per Drag & Drop am Griff-Symbol (⠿, Maus oder Touch) auf einen Wochentag ziehen, zwischen Tagen verschieben oder per ✕ wieder entfernen. Über die Pfeile lässt sich zwischen den Kalenderwochen navigieren.
 - **Speichern**: Änderungen werden laufend automatisch synchronisiert und erscheinen sofort auf den Geräten der anderen Familienmitglieder. Ohne Internet merkt sich die App die Änderungen und lädt sie später hoch; "Woche speichern" stößt zusätzlich eine sofortige Synchronisierung aller noch offenen Änderungen an.
-- **Update-Button ⟳**: Stößt einen Update-Check des Service Workers an und lädt die Seite danach neu – damit ist sichergestellt, dass immer die zuletzt veröffentlichte Version der App läuft, auch wenn vorher eine ältere Version im Cache lag. Die App-Shell (HTML/CSS/JS) wird generell per "Network-first" geladen, ein normales Neuladen der Seite reicht bei bestehender Internetverbindung also bereits aus, um aktuell zu bleiben.
+- **„Neue Version laden“ (unter ⚙ Einstellungen)**: Stößt einen Update-Check des Service Workers an und lädt die Seite danach neu – damit ist sichergestellt, dass immer die zuletzt veröffentlichte Version der App läuft, auch wenn vorher eine ältere Version im Cache lag. Die App-Shell (HTML/CSS/JS) wird generell per "Network-first" geladen, ein normales Neuladen der Seite reicht bei bestehender Internetverbindung also bereits aus, um aktuell zu bleiben.
 - **Vorschläge**: Der Reiter "Vorschläge" holt per Google Gemini neue Rezeptideen von Cookidoo und anderen Rezeptseiten, passend zu den Rezepten, die schon im Pool sind. Optional lässt sich ein Wunsch angeben (z. B. "etwas mit Kürbis"). Jeder Vorschlag lässt sich ansehen oder mit einem Tipp in den Rezepte-Pool übernehmen. Einrichtung siehe unten.
 - **Versionsanzeige**: Im Footer steht die aktuelle Release-Version sowie Datum/Uhrzeit der Veröffentlichung.
 
@@ -52,19 +52,6 @@ Gespeichert wird das im Firestore-Dokument `config/access` (`emails` = alle Frei
 
 Die Firebase-Konfiguration ist öffentlich im Repo sichtbar, das ist bei Firebase-Web-Apps normal. Geschützt sind die Daten durch die Google-Anmeldung und die Firestore-Regeln: Lesen und Schreiben ist nur für Google-Konten erlaubt, deren E-Mail-Adresse in `config/access` steht. Die Freigabeliste selbst lässt sich nur in der Firebase-Konsole ändern. Jedes Gerät muss sich einmal über den Hinweis oben in der App anmelden; abmelden geht unter ⚙ Einstellungen.
 
-## Google-Bildersuche einrichten (optional, für Bildvorschläge)
-
-Ohne diese Einrichtung funktioniert die App weiterhin – "Automatisch versuchen" nutzt dann nur den einfacheren `og:image`-Fallback bzw. es muss die Bild-URL manuell eingetragen werden. Für die komfortablere Google-Bildersuche mit mehreren Vorschlägen:
-
-1. [Google Cloud Console](https://console.cloud.google.com/) öffnen, ein (kostenloses) Projekt anlegen oder ein bestehendes verwenden.
-2. Unter **APIs & Dienste → Bibliothek** nach "Custom Search API" suchen und aktivieren.
-3. Unter **APIs & Dienste → Anmeldedaten** einen neuen **API-Schlüssel** erstellen. Empfohlen: den Schlüssel über "Anwendungseinschränkungen → HTTP-Verweis-URLs" auf die eigene GitHub-Pages-Domain (`https://<benutzername>.github.io/*`) einschränken.
-4. Auf [Programmable Search Engine](https://programmablesearchengine.google.com/) eine neue Suchmaschine anlegen. Bei "Websites durchsuchen" die Option **"Das gesamte Web durchsuchen"** wählen, danach unter "Einstellungen → Bildsuche" die Bildersuche aktivieren.
-5. Die **Suchmaschinen-ID (cx)** aus den Suchmaschinen-Einstellungen kopieren.
-6. In der App unter ⚙ Einstellungen den API-Key und die cx-ID eintragen und speichern.
-
-Der kostenlose Kontingentrahmen liegt bei 100 Suchanfragen pro Tag – für eine Familie im normalen Gebrauch üblicherweise ausreichend. Dieser API-Key landet sichtbar im Browser-Speicher des jeweiligen Geräts (nicht im Repo-Code) – dank der Domain-Einschränkung in Schritt 3 ist er außerhalb der eigenen App aber nicht nutzbar.
-
 ## Vorschläge mit Gemini
 
 Die Vorschläge nutzen Firebase AI Logic (Schritt 5 oben) mit Google-Suche. Standardmäßig wird `gemini-3.8-flash` verwendet (Fallback auf ältere Flash-Modelle); auf einem Gerät lässt sich ein anderes Modell per `localStorage.setItem("geminiModel", "…")` erzwingen. Vorschaubilder der vorgeschlagenen Rezepte werden im Hintergrund über den `og:image`-Fallback geholt. Findet Gemini keine exakte Rezept-URL, zeigt die App einen Such-Link (Cookidoo bzw. Google).
@@ -89,7 +76,7 @@ Bei jeder inhaltlichen Änderung an `app.js`, `index.html` oder `style.css`:
 2. `CACHE_NAME` in [`sw.js`](sw.js) hochzählen.
 3. Committen und pushen.
 
-Nutzer:innen bekommen die neue Version automatisch beim nächsten Öffnen (Network-first) oder sofort per Klick auf ⟳.
+Nutzer:innen bekommen die neue Version automatisch beim nächsten Öffnen (Network-first) oder sofort über ⚙ Einstellungen → „Neue Version laden“.
 
 ## App-Icon
 

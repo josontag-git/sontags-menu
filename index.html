@@ -30,7 +30,6 @@
     <button class="tab-btn" data-view="suggest" role="tab" aria-selected="false">Vorschläge</button>
   </nav>
   <div class="header-actions">
-    <button id="refreshBtn" class="icon-btn" title="App &amp; Daten aktualisieren" aria-label="App und Daten aktualisieren">⟳</button>
     <button id="settingsBtn" class="icon-btn" title="Einstellungen" aria-label="Einstellungen">⚙</button>
   </div>
 </header>
@@ -189,15 +188,6 @@
       <button type="button" id="signOutBtn" class="btn hidden">Abmelden</button>
     </div>
     <label>
-      Google-Suche API-Key
-      <input type="text" id="googleApiKey" placeholder="AIza..." />
-    </label>
-    <label>
-      Google-Suche Suchmaschinen-ID (cx)
-      <input type="text" id="googleCseId" placeholder="a1b2c3d4e5..." />
-    </label>
-    <p class="field-hint">Für Bildvorschläge bei "Automatisch versuchen" im Rezeptformular. Einrichtung siehe README.</p>
-    <label>
       Design
       <select id="themeSelect">
         <option value="system">System</option>
@@ -207,9 +197,14 @@
         <option value="neon">Neon</option>
       </select>
     </label>
+    <p class="field-label">App</p>
+    <p id="settingsVersion" class="field-hint"></p>
     <div class="btn-row">
-      <button id="saveSettingsBtn" class="btn primary">Speichern</button>
-      <button id="closeSettingsBtn" class="btn">Schließen</button>
+      <button type="button" id="refreshBtn" class="btn">⟳ Neue Version laden</button>
+    </div>
+    <p class="field-hint">Holt die neueste App-Version und lädt die Daten neu.</p>
+    <div class="btn-row">
+      <button id="closeSettingsBtn" class="btn primary">Schließen</button>
     </div>
   </div>
 </div>

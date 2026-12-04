@@ -27,7 +27,7 @@ Statische PWA (kein Build-Schritt, reines HTML/CSS/vanilla JS) zur gemeinsamen E
 
 3. **Der öffentliche CORS-Proxy `api.allorigins.win`** (Fallback für Bild-Vorschau ohne Google-Suche) ist unzuverlässig – schlägt gelegentlich mit CORS-Fehlern fehl. Das ist ein bekanntes Proxy-Problem, kein Bug in unserem Code. Die Google Custom Search API (wenn eingerichtet) ist deutlich zuverlässiger und wurde per `curl` gegen die echte GitHub-Pages-Domain auf CORS-Kompatibilität getestet – funktioniert.
 
-4. **Service-Worker-Caching war mehrfach Ursache für "alte Version bleibt hängen".** Deshalb: App-Shell läuft Network-first (siehe `sw.js`), und der ⟳-Button ruft zusätzlich `registration.update()` auf und lädt danach per `location.reload()` neu – garantiert immer den aktuellsten Stand.
+4. **Service-Worker-Caching war mehrfach Ursache für "alte Version bleibt hängen".** Deshalb: App-Shell läuft Network-first (siehe `sw.js`), und „Neue Version laden“ in den Einstellungen (⚙) ruft zusätzlich `registration.update()` auf und lädt danach per `location.reload()` neu – garantiert immer den aktuellsten Stand.
 
 5. **Firebase-Konfiguration ist absichtlich im öffentlichen Repo sichtbar.** Bewusste Risikoabwägung (siehe README) – Schutz über Google-Anmeldung plus E-Mail-Freigabeliste in den Regeln.
 
@@ -44,7 +44,7 @@ Bei jeder inhaltlichen Änderung an `app.js`, `index.html` oder `style.css`:
 
 ## Bekannter offener Punkt
 
-- Google-Bildersuche (Custom Search API) ist als Feature fertig, aber der Nutzer hat noch keine eigenen API-Credentials hinterlegt (optional, Anleitung in README). Ohne Credentials nutzt die App automatisch den `og:image`-Fallback.
+- Die frühere optionale Google-Bildersuche (Custom Search API) wurde in v2.2.0 entfernt (nie eingerichtet); Bildvorschläge nur noch über den `og:image`-Fallback.
 
 ## Testing-Hinweis
 
