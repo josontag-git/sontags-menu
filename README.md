@@ -44,13 +44,14 @@ Die Daten werden **automatisch** übernommen: Das erste Gerät, das die neue Ver
 Admins sehen unter ⚙ Einstellungen den Button **👥 Benutzer verwalten**. Dort lassen sich:
 - neue Personen per Google-Adresse **freischalten und einladen** (Einladungstext per E-Mail, Teilen oder Kopieren),
 - Personen **entfernen** (sie verlieren sofort den Zugriff),
-- weitere **Admins** ernennen.
+- weitere **Admins** ernennen,
+- **Anfragen freigeben oder ablehnen**: Wer sich mit einem noch nicht freigeschalteten Google-Konto anmeldet, landet automatisch unter „Wartet auf Freigabe“ (Sammlung `accessRequests`). Ein roter Punkt am ⚙ zeigt neue Anfragen. Nach „Freigeben“ geht es bei der Person ohne Neuladen weiter.
 
 Gespeichert wird das im Firestore-Dokument `config/access` (`emails` = alle Freigeschalteten, `admins` = wer verwalten darf). Den ersten Admin trägt man einmalig in der Firebase-Konsole ein (Feld `admins`, Typ array). Die Regeln verhindern, dass sich ein Admin selbst aussperrt.
 
 ### Zugriff und Sicherheit
 
-Die Firebase-Konfiguration ist öffentlich im Repo sichtbar, das ist bei Firebase-Web-Apps normal. Geschützt sind die Daten durch die Google-Anmeldung und die Firestore-Regeln: Lesen und Schreiben ist nur für Google-Konten erlaubt, deren E-Mail-Adresse in `config/access` steht. Die Freigabeliste selbst lässt sich nur in der Firebase-Konsole ändern. Jedes Gerät muss sich einmal über den Hinweis oben in der App anmelden; abmelden geht unter ⚙ Einstellungen.
+Die Firebase-Konfiguration ist öffentlich im Repo sichtbar, das ist bei Firebase-Web-Apps normal. Geschützt sind die Daten durch die Google-Anmeldung und die Firestore-Regeln: Lesen und Schreiben ist nur für Google-Konten erlaubt, deren E-Mail-Adresse in `config/access` steht. Die Freigabeliste können nur Admins ändern. Ohne Anmeldung und Freischaltung zeigt die App nur den Anmeldebildschirm, keine Inhalte. Abmelden geht unter ⚙ Einstellungen.
 
 ## Vorschläge mit Gemini
 

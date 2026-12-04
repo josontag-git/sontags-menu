@@ -724,3 +724,17 @@ input:focus, textarea:focus, select:focus {
 .admin-invite.hidden { display: none; }
 #adminStatus.error { color: var(--danger); }
 a.btn { text-align: center; text-decoration: none; }
+
+/* Zugangssperre: ohne Anmeldung/Freischaltung nur der Anmeldebildschirm */
+body.locked .tabs,
+body.locked main,
+body.locked .app-footer,
+body.locked .header-actions { display: none; }
+.auth-banner.gate { flex-direction: column; align-items: stretch; text-align: center; width: calc(100% - 32px); max-width: 420px; box-sizing: border-box; margin: 48px auto 0; padding: 24px 20px; gap: 16px; }
+.auth-banner.gate p { flex: none; font-size: 1rem; line-height: 1.45; }
+.auth-banner.gate .btn { width: 100%; }
+.icon-btn.has-badge { position: relative; }
+.icon-btn.has-badge::after { content: ""; position: absolute; top: 4px; right: 4px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger, #d64545); }
+.admin-pending { margin-bottom: 8px; }
+.admin-pending.hidden { display: none; }
+.admin-user.pending { border-color: var(--accent, #e07a2f); }

@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="We're Hungry!" />
 <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="locked">
 <div id="splashScreen" class="splash-screen" aria-hidden="true">
   <img src="icons/icon-512.png" alt="" class="splash-icon" />
   <div class="splash-title">We're Hungry!</div>
@@ -37,6 +37,7 @@
 <div id="authBanner" class="auth-banner hidden" role="status">
   <p id="authText"></p>
   <button type="button" id="signInBtn" class="btn primary">Mit Google anmelden</button>
+  <button type="button" id="gateSignOutBtn" class="btn hidden">Abmelden</button>
 </div>
 
 <main>
@@ -213,6 +214,10 @@
 <div id="adminModal" class="modal hidden">
   <div class="modal-content">
     <h2>Benutzer verwalten</h2>
+    <div id="adminPending" class="admin-pending hidden">
+      <p class="field-label">Wartet auf Freigabe</p>
+      <ul id="adminPendingList" class="admin-list"></ul>
+    </div>
     <p class="field-hint">Nur diese Google-Konten können Rezepte und Wochenplan sehen und ändern.</p>
     <ul id="adminList" class="admin-list"></ul>
     <form id="adminAddForm" class="admin-add">
