@@ -39,6 +39,15 @@ Rezepte und Wochenplan liegen in **Cloud Firestore**, die Vorschläge laufen üb
 
 Die Daten werden **automatisch** übernommen: Das erste Gerät, das die neue Version mit eingetragener Firebase-Konfiguration öffnet, liest einmalig alle Rezepte und Wochenpläne aus dem bisherigen Apps-Script (`LEGACY_SHEET_URL` in [`app.js`](app.js)) und schreibt sie nach Firestore. Ist das Sheet nicht erreichbar, wird stattdessen die lokale Kopie auf dem Gerät übernommen. Ein Marker-Dokument `meta/migration` verhindert, dass das ein zweites Mal passiert. Das Google Sheet und das Apps Script werden danach nicht mehr verwendet und können gelöscht werden, sobald in der Firebase-Konsole unter Firestore die Sammlung `recipes` gefüllt ist.
 
+### Benutzer verwalten (Admin-Bereich)
+
+Admins sehen unter ⚙ Einstellungen den Button **👥 Benutzer verwalten**. Dort lassen sich:
+- neue Personen per Google-Adresse **freischalten und einladen** (Einladungstext per E-Mail, Teilen oder Kopieren),
+- Personen **entfernen** (sie verlieren sofort den Zugriff),
+- weitere **Admins** ernennen.
+
+Gespeichert wird das im Firestore-Dokument `config/access` (`emails` = alle Freigeschalteten, `admins` = wer verwalten darf). Den ersten Admin trägt man einmalig in der Firebase-Konsole ein (Feld `admins`, Typ array). Die Regeln verhindern, dass sich ein Admin selbst aussperrt.
+
 ### Zugriff und Sicherheit
 
 Die Firebase-Konfiguration ist öffentlich im Repo sichtbar, das ist bei Firebase-Web-Apps normal. Geschützt sind die Daten durch die Google-Anmeldung und die Firestore-Regeln: Lesen und Schreiben ist nur für Google-Konten erlaubt, deren E-Mail-Adresse in `config/access` steht. Die Freigabeliste selbst lässt sich nur in der Firebase-Konsole ändern. Jedes Gerät muss sich einmal über den Hinweis oben in der App anmelden; abmelden geht unter ⚙ Einstellungen.

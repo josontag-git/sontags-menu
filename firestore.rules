@@ -2,7 +2,8 @@ rules_version = '2';
 
 // In der Firebase-Konsole unter Firestore Database -> Regeln komplett einfügen und "Veröffentlichen".
 // Zugriff nur mit Google-Anmeldung UND wenn die E-Mail-Adresse im Dokument config/access
-// im Feld "emails" (Array, alles kleingeschrieben) steht. Dieses Dokument pflegt Jo in der Konsole.
+// im Feld "emails" (Array, alles kleingeschrieben) steht. Wer zusätzlich im Feld "admins" steht,
+// darf die Liste in der App (⚙ → Benutzer verwalten) bearbeiten.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -12,6 +13,23 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/config/access)
         && request.auth.token.email.lower()
           in get(/databases/$(database)/documents/config/access).data.emails;
+    }
+
+    function accessDoc() {
+      return get(/databases/$(database)/documents/config/access).data;
+    }
+
+    function isAdmin() {
+      return isFamily()
+        && request.auth.token.email.lower() in accessDoc().get('admins', []);
+    }
+
+    // Neue Freigabeliste: Listen mit Text, und der Admin darf sich nicht selbst aussperren.
+    function validAccess(d) {
+      return d.emails is list && d.emails.size() <= 50
+        && d.admins is list && d.admins.size() <= 50
+        && d.emails.hasAll(d.admins)
+        && request.auth.token.email.lower() in d.admins;
     }
 
     function validRecipe(d) {
@@ -40,10 +58,19 @@ service cloud.firestore {
       allow read, write: if isFamily();
     }
 
-    // Freigabeliste: nur über die Firebase-Konsole änderbar, nie aus der App.
+    // Freigabeliste: lesen alle Freigeschalteten, ändern nur Admins.
     match /config/{doc} {
       allow read: if isFamily();
-      allow write: if false;
+      allow update: if doc == 'access' && isAdmin() && validAccess(request.resource.data);
+      allow create, delete: if false;
+    }
+
+    // Kleines Profil je Gerät/Konto für die Benutzerübersicht im Admin-Bereich.
+    match /users/{uid} {
+      allow read: if isFamily();
+      allow write: if isFamily() && request.auth.uid == uid
+        && request.resource.data.email == request.auth.token.email.lower()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100;
     }
   }
 }
