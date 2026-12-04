@@ -238,35 +238,6 @@
   </div>
 </div>
 
-<!-- Modal: Admin / Benutzerverwaltung -->
-<div id="adminModal" class="modal hidden">
-  <div class="modal-content">
-    <h2>Benutzer verwalten</h2>
-    <p class="field-hint">Nur diese Google-Konten können Rezepte und Wochenplan sehen und ändern.</p>
-    <ul id="adminList" class="admin-list"></ul>
-    <form id="adminAddForm" class="admin-add">
-      <label>
-        Neue Person einladen
-        <input type="email" id="adminEmail" placeholder="name@gmail.com" autocomplete="off" autocapitalize="none" />
-      </label>
-      <button type="submit" class="btn primary">Freischalten &amp; einladen</button>
-    </form>
-    <p id="adminStatus" class="field-hint" role="status"></p>
-    <div id="adminInvite" class="admin-invite hidden">
-      <p class="field-label">Einladung für <span id="adminInviteEmail"></span></p>
-      <textarea id="adminInviteText" rows="7" readonly></textarea>
-      <div class="btn-row">
-        <a id="adminInviteMail" class="btn primary" href="#">✉️ Per E-Mail</a>
-        <button type="button" id="adminInviteShare" class="btn">Teilen…</button>
-        <button type="button" id="adminInviteCopy" class="btn">Text kopieren</button>
-      </div>
-    </div>
-    <div class="btn-row">
-      <button type="button" id="closeAdminBtn" class="btn">Schließen</button>
-    </div>
-  </div>
-</div>
-
 <script src="firebase-config.js"></script>
 <script src="app.js"></script>
 </body>
