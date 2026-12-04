@@ -2,6 +2,9 @@ const STORAGE_RECIPES = "recipes";
 const STORAGE_WEEKPLANS = "weekPlans";
 const STORAGE_PENDING_DAYS = "pendingWeekDays";
 const STORAGE_THEME = "themeMode";
+// E-Mail des zuletzt bestaetigten (freigeschalteten) Kontos auf diesem Geraet - damit die App
+// beim naechsten Start auch offline sofort die Inhalte zeigt.
+const STORAGE_ACCESS_OK = "accessConfirmedEmail";
 const STORAGE_LABEL_FILTER = "activeLabelFilters";
 const STORAGE_SUGGESTIONS = "lastSuggestions";
 const STORAGE_SUGGESTIONS_SHOWN = "shownSuggestionTitles";
@@ -16,8 +19,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.2.0";
-const APP_RELEASED_AT = "2026-12-04T14:30:00+01:00";
+const APP_VERSION = "2.3.0";
+const APP_RELEASED_AT = "2026-12-04T13:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -94,6 +97,9 @@ const authBannerEl = document.getElementById("authBanner");
 const authTextEl = document.getElementById("authText");
 const signInBtn = document.getElementById("signInBtn");
 const adminBtn = document.getElementById("adminBtn");
+const gateSignOutBtn = document.getElementById("gateSignOutBtn");
+const adminPendingEl = document.getElementById("adminPending");
+const adminPendingListEl = document.getElementById("adminPendingList");
 const adminModal = document.getElementById("adminModal");
 const adminListEl = document.getElementById("adminList");
 const adminAddForm = document.getElementById("adminAddForm");
@@ -980,25 +986,81 @@ function currentUser() {
   return fb && fb.auth.currentUser ? fb.auth.currentUser : null;
 }
 
-// Anmeldebanner oben in der App: fordert zur Google-Anmeldung auf oder meldet fehlende Freischaltung.
+// Zugangssperre: Ohne Google-Anmeldung und Freischaltung zeigt die App nur den Anmeldebildschirm.
+// accessState: "loading" | "signedOut" | "checking" | "ok" | "pending" | "rejected" | "denied"
+let accessState = "loading";
+let myRequest = null; // eigene Freigabe-Anfrage (accessRequests/{uid}), falls vorhanden
+let requestUnsub = null;
+
+function confirmedEmail() {
+  return localStorage.getItem(STORAGE_ACCESS_OK) || "";
+}
+
+function setAccessState(state) {
+  accessState = state;
+  const user = currentUser();
+  if (state === "ok" && user && user.email) localStorage.setItem(STORAGE_ACCESS_OK, user.email.toLowerCase());
+  if (state === "signedOut" || state === "pending" || state === "rejected" || state === "denied") {
+    localStorage.removeItem(STORAGE_ACCESS_OK);
+  }
+  renderAuthBanner();
+}
+
+function isLocked() {
+  if (!isCloudConfigured()) return false;
+  if (accessState === "ok") return false;
+  // Beim Start (Firebase laedt noch) oder ohne Netz: wer auf diesem Geraet schon freigeschaltet war,
+  // sieht seine Inhalte sofort.
+  if (accessState === "loading" || accessState === "checking") {
+    const user = currentUser();
+    const confirmed = confirmedEmail();
+    if (confirmed && (!user || (user.email || "").toLowerCase() === confirmed)) return false;
+  }
+  return true;
+}
+
 function renderAuthBanner() {
   const user = currentUser();
+  const email = (user && user.email) || "";
   let text = "";
   let button = "";
-  if (isCloudConfigured() && fb) {
-    if (!user) {
-      text = "Melde dich einmal mit Google an, damit Rezepte und Wochenplan mit der Familie geteilt werden.";
-      button = "Mit Google anmelden";
-    } else if (accessDenied) {
-      text = `Das Konto ${user.email || ""} ist noch nicht freigeschaltet. Jo kann die Adresse in Firebase unter Firestore → config → access → emails eintragen.`;
-      button = "Anderes Google-Konto";
+  const locked = isLocked();
+  document.body.classList.toggle("locked", locked);
+  if (locked) {
+    switch (accessState) {
+      case "loading":
+        text = "Lade …";
+        break;
+      case "signedOut":
+        text = "Willkommen! Bitte melde dich mit deinem Google-Konto an, um Rezepte und Wochenplan zu sehen.";
+        button = "Mit Google anmelden";
+        break;
+      case "checking":
+        text = `Angemeldet als ${email}. Prüfe Freischaltung …`;
+        break;
+      case "pending":
+        text = `Hallo${user && user.displayName ? " " + user.displayName.split(" ")[0] : ""}! Dein Konto ${email} wartet auf Freigabe durch den Admin. Sobald du bestätigt bist, geht es hier automatisch weiter.`;
+        button = "Anderes Google-Konto";
+        break;
+      case "rejected":
+        text = `Die Anfrage für ${email} wurde vom Admin abgelehnt.`;
+        button = "Anderes Google-Konto";
+        break;
+      default:
+        text = `Das Konto ${email} ist noch nicht freigeschaltet. Bitte den Admin um Freigabe.`;
+        button = "Anderes Google-Konto";
     }
+  } else if (isCloudConfigured() && fb && !user) {
+    text = "Bitte mit Google anmelden.";
+    button = "Mit Google anmelden";
   }
   if (authErrorText) text = authErrorText;
   authBannerEl.classList.toggle("hidden", !text);
+  authBannerEl.classList.toggle("gate", locked);
   authTextEl.textContent = text;
   signInBtn.textContent = button || "Mit Google anmelden";
   signInBtn.classList.toggle("hidden", !button && !authErrorText);
+  gateSignOutBtn.classList.toggle("hidden", !(locked && user));
 }
 
 function authErrorMessage(err) {
@@ -1062,10 +1124,62 @@ function stopCloudSync() {
 }
 
 function handleAccessDenied() {
+  if (accessDenied) return;
   accessDenied = true;
   stopCloudSync();
-  renderAuthBanner();
+  setAccessState("denied");
   updateSyncStatus();
+  if (fb && currentUser()) requestAccess(fb);
+}
+
+// Nicht freigeschaltete Konten melden sich mit einer Anfrage beim Admin (accessRequests/{uid})
+// und warten dann. Wird die Anfrage geloescht (freigegeben), startet der Sync automatisch neu.
+async function requestAccess(cloud) {
+  const user = currentUser();
+  if (!user) return;
+  const { fs, db } = cloud;
+  const ref = fs.doc(db, "accessRequests", user.uid);
+  try {
+    const existing = await fs.getDoc(ref);
+    if (!existing.exists()) {
+      await fs.setDoc(ref, {
+        email: myEmail(),
+        name: String(user.displayName || "").slice(0, 100),
+        status: "pending",
+        requestedAt: fs.serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    console.error("Freigabe-Anfrage fehlgeschlagen", err);
+    return; // bleibt bei "denied"
+  }
+  if (requestUnsub) requestUnsub();
+  let seen = false;
+  requestUnsub = fs.onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.metadata.fromCache && !snap.exists()) return;
+      if (snap.exists()) {
+        seen = true;
+        myRequest = snap.data();
+        if (accessDenied) setAccessState(myRequest.status === "rejected" ? "rejected" : "pending");
+        return;
+      }
+      if (!seen) return;
+      // Anfrage wurde vom Admin erledigt -> Zugriff erneut versuchen.
+      stopRequestWatch();
+      accessDenied = false;
+      setAccessState("checking");
+      startCloudSync(cloud);
+    },
+    (err) => console.error("Anfrage-Listener", err)
+  );
+}
+
+function stopRequestWatch() {
+  if (requestUnsub) requestUnsub();
+  requestUnsub = null;
+  myRequest = null;
 }
 
 async function startCloudSync(cloud) {
@@ -1109,7 +1223,12 @@ async function startCloudSync(cloud) {
     ),
     fs.onSnapshot(
       fs.doc(db, "config", "access"),
-      (snap) => onAccessConfig(snap.exists() ? snap.data() : {}),
+      { includeMetadataChanges: true },
+      (snap) => {
+        // Ohne Server-Antwort und ohne gespeicherte Kopie wissen wir noch nichts ueber die Freischaltung.
+        if (snap.metadata.fromCache && !snap.exists()) return;
+        onAccessConfig(snap.exists() ? snap.data() : {});
+      },
       onListenError("Freigabeliste-Listener")
     )
   );
@@ -1125,13 +1244,22 @@ async function connectCloud() {
   const cloud = await startFirebase();
   if (!cloud) {
     flashSyncStatus("Verbindung fehlgeschlagen (offline?)");
+    if (!confirmedEmail()) {
+      authErrorText = "Keine Verbindung – zum Anmelden wird Internet benötigt.";
+      renderAuthBanner();
+    }
     return;
   }
   cloud.authMod.onAuthStateChanged(cloud.auth, (user) => {
     accessDenied = false;
     stopCloudSync();
-    if (user) startCloudSync(cloud);
-    renderAuthBanner();
+    stopRequestWatch();
+    if (user) {
+      setAccessState("checking");
+      startCloudSync(cloud);
+    } else {
+      setAccessState("signedOut");
+    }
     updateSyncStatus();
   });
   try {
@@ -1145,6 +1273,7 @@ async function connectCloud() {
 }
 
 signInBtn.addEventListener("click", () => signInWithGoogle());
+gateSignOutBtn.addEventListener("click", () => signOutCloud());
 signOutBtn.addEventListener("click", async () => {
   await signOutCloud();
   settingsModal.classList.add("hidden");
@@ -1161,6 +1290,14 @@ const APP_URL = "https://josontag-git.github.io/sontags-menu/";
 let accessConfig = { emails: [], admins: [] };
 let knownUsers = [];
 let usersUnsub = null;
+let pendingRequests = [];
+
+function renderPendingBadge() {
+  const n = pendingRequests.length;
+  settingsBtn.classList.toggle("has-badge", n > 0);
+  settingsBtn.setAttribute("aria-label", n ? `Einstellungen (${n} wartet auf Freigabe)` : "Einstellungen");
+  adminBtn.textContent = n ? `👥 Benutzer verwalten (${n} neu)` : "👥 Benutzer verwalten";
+}
 
 function myEmail() {
   const user = currentUser();
@@ -1189,6 +1326,7 @@ function onAccessConfig(data) {
     handleAccessDenied();
     return;
   }
+  if (accessState !== "ok") setAccessState("ok");
   adminBtn.classList.toggle("hidden", !isAdmin());
   if (isAdmin() && !usersUnsub && fb) watchKnownUsers(fb);
   renderAdmin();
@@ -1196,6 +1334,22 @@ function onAccessConfig(data) {
 
 function watchKnownUsers(cloud) {
   const { fs, db } = cloud;
+  const reqUnsub = fs.onSnapshot(
+    fs.collection(db, "accessRequests"),
+    (snap) => {
+      pendingRequests = snap.docs
+        .map((d) => ({ uid: d.id, ...d.data() }))
+        .filter((r) => r.status !== "rejected" && !accessConfig.emails.includes(normalizeEmail(r.email)));
+      renderPendingBadge();
+      renderAdmin();
+    },
+    (err) => console.error("Anfragen-Listener", err)
+  );
+  cloudUnsubs.push(() => {
+    reqUnsub();
+    pendingRequests = [];
+    renderPendingBadge();
+  });
   usersUnsub = fs.onSnapshot(
     fs.collection(db, "users"),
     (snap) => {
@@ -1271,8 +1425,82 @@ function setAdminStatus(text, isError) {
   adminStatusEl.classList.toggle("error", !!isError);
 }
 
+function renderPendingRequests() {
+  adminPendingListEl.innerHTML = "";
+  adminPendingEl.classList.toggle("hidden", pendingRequests.length === 0);
+  pendingRequests
+    .slice()
+    .sort((a, b) => String(a.email).localeCompare(String(b.email)))
+    .forEach((req) => {
+      const email = normalizeEmail(req.email);
+      const li = document.createElement("li");
+      li.className = "admin-user pending";
+      const info = document.createElement("div");
+      info.className = "admin-user-info";
+      const name = document.createElement("strong");
+      name.textContent = req.name || email;
+      const meta = document.createElement("span");
+      meta.className = "field-hint";
+      meta.textContent = `${req.name ? email + " · " : ""}wartet auf Freigabe`;
+      info.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "admin-user-actions";
+      const approveBtn = document.createElement("button");
+      approveBtn.type = "button";
+      approveBtn.className = "btn btn-small primary";
+      approveBtn.textContent = "Freigeben";
+      approveBtn.addEventListener("click", () => approveRequest(req));
+      const rejectBtn = document.createElement("button");
+      rejectBtn.type = "button";
+      rejectBtn.className = "btn btn-small danger";
+      rejectBtn.textContent = "Ablehnen";
+      rejectBtn.addEventListener("click", () => rejectRequest(req));
+      actions.append(approveBtn, rejectBtn);
+      li.append(info, actions);
+      adminPendingListEl.appendChild(li);
+    });
+}
+
+async function deleteRequestsFor(email) {
+  const cloud = await getSignedInCloud();
+  if (!cloud) return;
+  const { fs, db } = cloud;
+  const snap = await fs.getDocs(fs.query(fs.collection(db, "accessRequests"), fs.where("email", "==", email)));
+  await Promise.all(snap.docs.map((d) => fs.deleteDoc(d.ref)));
+}
+
+async function approveRequest(req) {
+  const email = normalizeEmail(req.email);
+  try {
+    if (!accessConfig.emails.includes(email)) {
+      await saveAccessConfig({ emails: [...accessConfig.emails, email], admins: accessConfig.admins });
+    }
+    await deleteRequestsFor(email);
+    setAdminStatus(`${email} ist freigegeben ✓`, false);
+  } catch (err) {
+    console.error(err);
+    setAdminStatus("Freigeben fehlgeschlagen – bist du online?", true);
+  }
+}
+
+async function rejectRequest(req) {
+  const email = normalizeEmail(req.email);
+  if (!confirm(`Anfrage von ${email} ablehnen?`)) return;
+  try {
+    const cloud = await getSignedInCloud();
+    if (!cloud) throw new Error("Nicht verbunden");
+    const { fs, db } = cloud;
+    await fs.updateDoc(fs.doc(db, "accessRequests", req.uid), { status: "rejected" });
+    setAdminStatus(`Anfrage von ${email} abgelehnt.`, false);
+  } catch (err) {
+    console.error(err);
+    setAdminStatus("Ablehnen fehlgeschlagen – bist du online?", true);
+  }
+}
+
 function renderAdmin() {
   if (!adminListEl) return;
+  renderPendingRequests();
   adminListEl.innerHTML = "";
   const me = myEmail();
   const byEmail = new Map(knownUsers.map((u) => [normalizeEmail(u.email), u]));
@@ -1344,6 +1572,7 @@ async function addUser(rawEmail) {
   try {
     await saveAccessConfig({ emails: [...accessConfig.emails, email], admins: accessConfig.admins });
     adminEmailInput.value = "";
+    deleteRequestsFor(email).catch((err) => console.error(err));
     setAdminStatus(`${email} ist freigeschaltet – jetzt nur noch die Einladung verschicken.`, false);
     showInvite(email);
   } catch (err) {
@@ -2020,6 +2249,7 @@ themeSelect.addEventListener("change", () => {
 // --- Init ---
 
 applyTheme();
+renderAuthBanner();
 renderVersionInfo();
 renderPool();
 renderWeek();

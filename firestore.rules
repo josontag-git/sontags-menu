@@ -65,6 +65,23 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
+    // Freigabe-Anfragen: Wer sich mit Google anmeldet, aber noch nicht freigeschaltet ist,
+    // legt hier genau eine Anfrage an. Admins sehen sie in der App, geben frei (löschen) oder lehnen ab.
+    match /accessRequests/{uid} {
+      allow read: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow create: if request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.resource.data.keys().hasOnly(['email', 'name', 'status', 'requestedAt'])
+        && request.resource.data.email == request.auth.token.email.lower()
+        && request.resource.data.name is string && request.resource.data.name.size() <= 100
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedAt == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['pending', 'rejected'];
+      allow delete: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+    }
+
     // Kleines Profil je Gerät/Konto für die Benutzerübersicht im Admin-Bereich.
     match /users/{uid} {
       allow read: if isFamily();
