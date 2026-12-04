@@ -19,8 +19,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.3.0";
-const APP_RELEASED_AT = "2026-12-04T13:30:00+01:00";
+const APP_VERSION = "2.3.1";
+const APP_RELEASED_AT = "2026-12-04T20:00:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -2117,16 +2117,21 @@ function parseSuggestions(text) {
 
 function geminiErrorText(err) {
   const msg = String((err && err.message) || err || "");
-  if (/api[- ]?not[- ]?enabled|has not been used|SERVICE_DISABLED|firebasevertexai|AI Logic/i.test(msg)) {
+  // Achtung: Jede Fehlermeldung des SDK enthaelt die URL firebasevertexai.googleapis.com -
+  // deshalb nur auf die eigentliche Ursache pruefen, nicht auf den Host.
+  if (/prepayment credits|credits are depleted|\b402\b|billing/i.test(msg)) {
+    return "Das Gemini-Guthaben ist aufgebraucht. Der Admin kann es in Google AI Studio unter „Billing“ aufladen (siehe README).";
+  }
+  if (/api[- ]?not[- ]?enabled|has not been used|SERVICE_DISABLED|API_DISABLED|is disabled/i.test(msg)) {
     return "Gemini ist in Firebase noch nicht freigeschaltet (Firebase-Konsole → AI Logic → Jetzt starten, siehe README).";
   }
   if (/app.?check|attestation/i.test(msg)) {
     return "Der Missbrauchsschutz (App Check) hat die Anfrage abgelehnt – bitte die App neu laden und noch einmal probieren.";
   }
-  if (/quota|429|RESOURCE_EXHAUSTED/i.test(msg)) {
-    return "Das kostenlose Gemini-Kontingent ist für den Moment aufgebraucht – bitte später noch mal probieren.";
+  if (/quota|\b429\b|RESOURCE_EXHAUSTED|rate limit/i.test(msg)) {
+    return "Gemini ist gerade ausgelastet oder das Kontingent ist für den Moment aufgebraucht – bitte später noch mal probieren.";
   }
-  return `Das hat nicht geklappt: ${msg.slice(0, 200)}`;
+  return `Das hat nicht geklappt: ${msg.replace(/^AI: Error fetching from \S+: /, "").slice(0, 200)}`;
 }
 
 // Holt fuer die Vorschlaege im Hintergrund die Vorschaubilder (og:image) - best effort.
