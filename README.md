@@ -59,6 +59,8 @@ Die Vorschläge nutzen Firebase AI Logic (Schritt 5 oben) mit Google-Suche. Stan
 
 **Gemini-Guthaben:** Weil das Firebase-Projekt ein Rechnungskonto hat (Blaze), rechnet Google die Gemini Developer API im Prepay-Modell ab: Ohne Guthaben antwortet Gemini mit „prepayment credits are depleted“ und die App meldet „Gemini-Guthaben aufgebraucht“. Aufladen in [Google AI Studio → Billing](https://aistudio.google.com/billing) → **Buy credits** (ab 5 $); dort lässt sich auch eine automatische Aufladung mit Monatslimit einstellen.
 
+**Gemini-Guthaben:** Weil das Firebase-Projekt ein Rechnungskonto hat (Blaze), rechnet Google die Gemini Developer API im Prepay-Modell ab: Ohne Guthaben antwortet Gemini mit „prepayment credits are depleted“ und die App meldet „Gemini-Guthaben aufgebraucht“. Aufladen in [Google AI Studio → Billing](https://aistudio.google.com/billing) → **Buy credits** (ab 5 $); dort lässt sich auch eine automatische Aufladung mit Monatslimit einstellen.
+
 ## Design
 
 In den Einstellungen unter "Design" lässt sich zwischen Hell, Dunkel, System (folgt der Geräte-Einstellung), Knallbunt (verspielte Regenbogenfarben je Wochentag/Rezept) und Neon (dunkler Hintergrund mit Glow-Akzenten) wählen.
