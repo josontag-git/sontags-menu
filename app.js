@@ -19,8 +19,8 @@ const LEGACY_SHEET_URL = "https://script.google.com/macros/s/AKfycbyhZOVVg8KdMcj
 
 // Bei jedem Release von Hand hochzaehlen/aktualisieren - erscheint im Footer und
 // dient dem Update-Button als sichtbarer Beleg, dass der neueste Stand geladen ist.
-const APP_VERSION = "2.3.2";
-const APP_RELEASED_AT = "2026-12-04T21:05:00+01:00";
+const APP_VERSION = "2.4.0";
+const APP_RELEASED_AT = "2026-12-14T09:30:00+01:00";
 
 const DAYS = [
   { key: "mon", label: "Mo" },
@@ -1327,6 +1327,7 @@ function onAccessConfig(data) {
     return;
   }
   if (accessState !== "ok") setAccessState("ok");
+  maybeOfferTutorial();
   adminBtn.classList.toggle("hidden", !isAdmin());
   if (isAdmin() && !usersUnsub && fb) watchKnownUsers(fb);
   renderAdmin();
@@ -2251,6 +2252,253 @@ themeSelect.addEventListener("change", () => {
   applyTheme();
 });
 
+// --- Tutorial ("How to use this app") ---
+
+const STORAGE_TUTORIAL_SEEN = "tutorialSeen";
+const tourOverlay = document.getElementById("tourOverlay");
+const tourSpot = document.getElementById("tourSpot");
+const tourBox = document.getElementById("tourBox");
+const tourCount = document.getElementById("tourCount");
+const tourTitle = document.getElementById("tourTitle");
+const tourText = document.getElementById("tourText");
+const tourPrevBtn = document.getElementById("tourPrev");
+const tourNextBtn = document.getElementById("tourNext");
+const tourSkipBtn = document.getElementById("tourSkip");
+const tutorialBtn = document.getElementById("tutorialBtn");
+
+function tourSteps() {
+  return [
+    {
+      title: "Willkommen bei We're Hungry! 👋",
+      text: "Diese kurze Tour zeigt dir alle Bereiche der App. Du kannst jederzeit „Überspringen“ und die Tour später unter ⚙ → „How to use this app“ wieder starten.",
+    },
+    {
+      target: ".tabs",
+      title: "Drei Bereiche",
+      text: "Oben wechselst du zwischen Wochenplan, Rezepte und Vorschläge. Wir schauen uns alle drei an.",
+    },
+    {
+      view: "pool",
+      target: "#addRecipeBtn",
+      title: "Neues Rezept anlegen",
+      text: "Hier legst du ein Rezept an: mit Link (z. B. von Cookidoo) oder als eigenes Rezept mit Zutaten und Zubereitung. Ein Bild kann die App oft automatisch finden.",
+    },
+    {
+      view: "pool",
+      target: "#poolLabelFilter",
+      title: "Nach Labels filtern",
+      text: "Labels wie „vegetarisch“ oder „schnell“ vergibst du beim Rezept. Tippe auf ein Label, um nur passende Rezepte zu sehen. Der Filter gilt auch im Wochenplan.",
+    },
+    {
+      view: "pool",
+      target: "#poolList .recipe-card",
+      title: "Eine Rezeptkarte",
+      text: "Tippe auf die Quelle, um das Rezept zu öffnen (bei eigenen Rezepten auf „📖 Eigenes Rezept“). Mit ✎ bearbeitest oder löschst du es.",
+    },
+    {
+      view: "week",
+      target: ".week-nav",
+      title: "Woche wählen",
+      text: "Im Wochenplan blätterst du mit ‹ und › zwischen den Kalenderwochen.",
+    },
+    {
+      view: "week",
+      target: "#weekDays",
+      title: "Die Tage der Woche",
+      text: "Jeder Tag hat Platz für ein Gericht. Mit ✕ nimmst du es wieder heraus, am Griff ⠿ kannst du es auf einen anderen Tag schieben.",
+    },
+    {
+      view: "week",
+      target: ["#weekPoolList .recipe-card", ".pool-subheading"],
+      title: "Rezepte auf Tage ziehen",
+      text: "Halte eine Rezeptkarte am Griff ⠿ fest und zieh sie auf einen Wochentag. Das klappt mit dem Finger und mit der Maus.",
+    },
+    {
+      view: "week",
+      target: ".week-footer",
+      title: "Gemeinsam planen",
+      text: "Alles wird automatisch für die ganze Familie synchronisiert. „Woche speichern“ schickt noch offene Änderungen sofort ab, z. B. nachdem du offline warst.",
+    },
+    {
+      view: "suggest",
+      target: "#suggestForm",
+      title: "Neue Ideen holen",
+      text: "Gib optional einen Wunsch ein und tippe auf „✨ Vorschläge holen“. Die KI sucht passende Rezepte auf Cookidoo und im Internet. Mit „+ Zu Rezepten“ landet ein Vorschlag direkt im Pool.",
+    },
+    {
+      target: "#settingsBtn",
+      title: "Einstellungen ⚙",
+      text:
+        "Hier wählst du das Design (z. B. Dunkel oder Neon), lädst mit „Neue Version laden“ die neueste App und startest diese Tour erneut." +
+        (typeof isAdmin === "function" && isAdmin() ? " Als Admin verwaltest du hier außerdem, wer die App nutzen darf." : ""),
+    },
+    {
+      title: "Fertig! 🎉",
+      text: "Jetzt kennst du alles Wichtige. Viel Spaß beim Planen und guten Appetit!",
+      last: true,
+    },
+  ];
+}
+
+let tour = null; // { steps, index, prevView }
+
+function activeViewName() {
+  const active = document.querySelector(".tab-btn.active");
+  return active ? active.dataset.view : "pool";
+}
+
+function showViewByName(name) {
+  const btn = document.querySelector(`.tab-btn[data-view="${name}"]`);
+  if (btn && !btn.classList.contains("active")) btn.click();
+}
+
+function findTourTarget(step) {
+  if (!step.target) return null;
+  const selectors = Array.isArray(step.target) ? step.target : [step.target];
+  for (const sel of selectors) {
+    const el = document.querySelector(sel);
+    if (el && el.getClientRects().length && el.offsetWidth > 0 && el.offsetHeight > 0) return el;
+  }
+  return null;
+}
+
+function startTour() {
+  localStorage.setItem(STORAGE_TUTORIAL_SEEN, "1");
+  document.querySelectorAll(".modal").forEach((m) => m.classList.add("hidden"));
+  const steps = tourSteps();
+  tour = { steps, index: 0, prevView: activeViewName() };
+  tourOverlay.classList.remove("hidden");
+  tourOverlay.setAttribute("aria-hidden", "false");
+  showTourStep(0, 1);
+}
+
+function endTour() {
+  if (!tour) return;
+  const prevView = tour.prevView;
+  tour = null;
+  tourOverlay.classList.add("hidden");
+  tourOverlay.setAttribute("aria-hidden", "true");
+  showViewByName(prevView);
+  window.scrollTo(0, 0);
+}
+
+// dir: +1 vorwaerts, -1 zurueck - Schritte ohne sichtbares Ziel werden uebersprungen.
+function showTourStep(index, dir) {
+  if (!tour) return;
+  const { steps } = tour;
+  while (index >= 0 && index < steps.length) {
+    const step = steps[index];
+    if (step.view) showViewByName(step.view);
+    if (!step.target || findTourTarget(step)) break;
+    index += dir;
+  }
+  if (index < 0) index = 0;
+  if (index >= steps.length) return endTour();
+  tour.index = index;
+  const step = steps[index];
+  if (step.view) showViewByName(step.view);
+
+  tourCount.textContent = `${index + 1} / ${steps.length}`;
+  tourTitle.textContent = step.title;
+  tourText.textContent = step.text;
+  tourPrevBtn.disabled = index === 0;
+  tourPrevBtn.classList.toggle("hidden", index === 0);
+  tourNextBtn.textContent = step.last ? "Los geht's!" : index === 0 ? "Tour starten" : "Weiter";
+  tourSkipBtn.classList.toggle("hidden", !!step.last);
+
+  const target = findTourTarget(step);
+  if (target) {
+    const r = target.getBoundingClientRect();
+    if (r.top < 70 || r.bottom > window.innerHeight - 20) {
+      target.scrollIntoView({ block: r.height > window.innerHeight * 0.6 ? "start" : "center" });
+      // Sticky-Header nicht ueberdecken lassen
+      const top = target.getBoundingClientRect().top;
+      if (top < 70) window.scrollBy(0, top - 80);
+    }
+  } else {
+    window.scrollTo(0, 0);
+  }
+  positionTour();
+  tourNextBtn.focus({ preventScroll: true });
+}
+
+function positionTour() {
+  if (!tour) return;
+  const step = tour.steps[tour.index];
+  const target = findTourTarget(step);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const margin = 12;
+  tourOverlay.classList.toggle("tour-centered", !target);
+
+  if (!target) {
+    tourBox.style.left = "";
+    tourBox.style.top = "";
+    return;
+  }
+
+  const pad = 6;
+  const r = target.getBoundingClientRect();
+  const top = Math.max(r.top - pad, 4);
+  const left = Math.max(r.left - pad, 4);
+  const bottom = Math.min(r.bottom + pad, vh - 4);
+  const right = Math.min(r.right + pad, vw - 4);
+  Object.assign(tourSpot.style, {
+    top: `${top}px`,
+    left: `${left}px`,
+    width: `${Math.max(right - left, 0)}px`,
+    height: `${Math.max(bottom - top, 0)}px`,
+  });
+
+  const boxW = Math.min(360, vw - margin * 2);
+  tourBox.style.width = `${boxW}px`;
+  const boxH = tourBox.offsetHeight;
+  let boxTop;
+  if (vh - bottom >= boxH + margin * 2) boxTop = bottom + margin;
+  else if (top >= boxH + margin * 2) boxTop = top - boxH - margin;
+  else boxTop = vh - boxH - margin; // Ziel fuellt fast den Bildschirm: Box unten einblenden
+  const centerX = (left + right) / 2;
+  const boxLeft = Math.min(Math.max(centerX - boxW / 2, margin), vw - boxW - margin);
+  tourBox.style.top = `${Math.max(boxTop, margin)}px`;
+  tourBox.style.left = `${boxLeft}px`;
+}
+
+tourNextBtn.addEventListener("click", () => {
+  if (!tour) return;
+  if (tour.steps[tour.index].last) endTour();
+  else showTourStep(tour.index + 1, 1);
+});
+tourPrevBtn.addEventListener("click", () => tour && showTourStep(tour.index - 1, -1));
+tourSkipBtn.addEventListener("click", endTour);
+window.addEventListener("resize", positionTour);
+window.addEventListener("scroll", positionTour, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (!tour) return;
+  if (e.key === "Escape") endTour();
+  else if (e.key === "ArrowRight") tourNextBtn.click();
+  else if (e.key === "ArrowLeft" && tour.index > 0) tourPrevBtn.click();
+});
+
+tutorialBtn.addEventListener("click", () => {
+  settingsModal.classList.add("hidden");
+  startTour();
+});
+
+// Einmal nach dem ersten erfolgreichen Login automatisch anbieten (pro Geraet gemerkt).
+let tutorialOfferTimer = null;
+function maybeOfferTutorial() {
+  if (tutorialOfferTimer || tour || localStorage.getItem(STORAGE_TUTORIAL_SEEN)) return;
+  tutorialOfferTimer = setTimeout(function tryStart() {
+    if (tour || localStorage.getItem(STORAGE_TUTORIAL_SEEN)) return;
+    const modalOpen = Array.from(document.querySelectorAll(".modal")).some((m) => !m.classList.contains("hidden"));
+    if (isLocked() || modalOpen || document.getElementById("splashScreen")) {
+      tutorialOfferTimer = setTimeout(tryStart, 1500);
+      return;
+    }
+    startTour();
+  }, 1800);
+}
+
 // --- Init ---
 
 applyTheme();
@@ -2260,6 +2508,7 @@ renderPool();
 renderWeek();
 renderSuggestions();
 connectCloud();
+if (!isCloudConfigured()) maybeOfferTutorial();
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => {});

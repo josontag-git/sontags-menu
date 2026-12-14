@@ -205,6 +205,10 @@
     </div>
     <p class="field-hint">Holt die neueste App-Version und lädt die Daten neu.</p>
     <div class="btn-row">
+      <button type="button" id="tutorialBtn" class="btn">❓ How to use this app</button>
+    </div>
+    <p class="field-hint">Kurze Tour, die alle Bereiche der App Schritt für Schritt zeigt.</p>
+    <div class="btn-row">
       <button id="closeSettingsBtn" class="btn primary">Schließen</button>
     </div>
   </div>
@@ -239,6 +243,22 @@
     </div>
     <div class="btn-row">
       <button type="button" id="closeAdminBtn" class="btn">Schließen</button>
+    </div>
+  </div>
+</div>
+
+<!-- Tutorial-Overlay -->
+<div id="tourOverlay" class="tour hidden" aria-hidden="true">
+  <div id="tourBlocker" class="tour-blocker"></div>
+  <div id="tourSpot" class="tour-spot"></div>
+  <div id="tourBox" class="tour-box" role="dialog" aria-modal="true" aria-labelledby="tourTitle">
+    <div id="tourCount" class="tour-count"></div>
+    <h2 id="tourTitle"></h2>
+    <p id="tourText"></p>
+    <div class="tour-btns">
+      <button type="button" id="tourSkip" class="btn tour-skip">Überspringen</button>
+      <button type="button" id="tourPrev" class="btn">Zurück</button>
+      <button type="button" id="tourNext" class="btn primary">Weiter</button>
     </div>
   </div>
 </div>
